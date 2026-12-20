@@ -36,7 +36,7 @@ class CameraVideoSession(
     private val callbackExecutor: Executor,
     private val physicalCameraId: String? = null,
     private val targetFps: Int = fpsRange?.upper ?: 60,
-    private val onRepeatingStarted: (() -> Unit)? = null
+    private val onBeforeRepeating: (() -> Unit)? = null
 ) {
     interface Listener {
         fun onStarted()
@@ -205,15 +205,15 @@ class CameraVideoSession(
                     )
             }
 
+            // Start microphone input immediately before the first camera
+            // frame is scheduled, keeping the two track timelines close.
+            onBeforeRepeating?.invoke()
             repeatingSequenceId = session.setRepeatingRequest(
                 builder.build(),
                 captureCallback,
                 cameraHandler
             )
             repeatingStarted = true
-            // Start microphone input on the camera handler immediately after
-            // the repeating request is accepted, before posting UI callbacks.
-            onRepeatingStarted?.invoke()
             callbackExecutor.execute {
                 listener?.onStarted()
             }
