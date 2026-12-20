@@ -5,7 +5,11 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -13,11 +17,14 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CaptureRequest
+import android.net.Uri
 import android.media.MediaCodec
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.os.SystemClock
+import android.util.Log
 import android.util.Range
 import android.util.Size
 import android.view.Gravity
@@ -27,6 +34,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -56,11 +64,26 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         private const val PREFS = "hk_video_patch"
         private const val KEY_VIDEO_MODE = "video_mode"
         private const val KEY_VIDEO_PROFILE = "video_profile"
+        private const val KEY_VIDEO_EIS = "video_eis"
+        private const val KEY_INSTANT_CAPTURE = "instant_capture"
         private const val MODE_TAG = "hk62.video.mode.card"
         private const val PROFILE_TAG = "hk62.video.profile.card"
+        private const val MOMENT_TAG = "hk62.photo.moment.card"
         private const val ORANGE = 0xFFFF8A3D.toInt()
 
         @Volatile private var instance: VideoPatchApplication? = null
+
+        /** Called after Hassle Kam applies its original negative filter to the frozen preview. */
+        @JvmStatic
+        fun captureInstantFrame(activity: Activity) {
+            instance?.captureInstantFrameInternal(activity)
+        }
+
+        /** Called after PhotoProcessor creates the normal MediaStore entry. */
+        @JvmStatic
+        fun replaceInstantPhoto(activity: Activity, saved: Any?) {
+            instance?.replaceInstantPhotoInternal(activity, saved)
+        }
 
         /** Called by the small smali hook inserted in MainActivity's permission callback. */
         @JvmStatic
@@ -85,6 +108,9 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
     private var recordingShutter: WeakReference<View>? = null
     private var originalShutterForeground: Drawable? = null
     private var originalShutterAlpha = 1f
+    private val pendingInstantFrames = WeakHashMap<Activity, Bitmap>()
+    @Volatile private var lastMeasuredFps = 0.0
+    @Volatile private var lastEisState: Boolean? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -135,6 +161,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                 attachOriginalControls(activity)
                 injectModeSelector(activity)
                 injectVideoProfileSelector(activity)
+                injectMomentCaptureCard(activity)
                 enforcePreview60(activity)
                 main.postDelayed(this, 320L)
             }
@@ -153,34 +180,28 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         val builder = readField(camera, "previewBuilder") as? CaptureRequest.Builder ?: return
         val callback = readField(camera, "repeatCb") as? CameraCaptureSession.CaptureCallback ?: return
 
-        val fixed60 = Range(60, 60)
         val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.toList().orEmpty()
-        if (!ranges.contains(fixed60)) {
+        val preview60 = ranges.firstOrNull { it.lower == 60 && it.upper == 60 }
+            ?: ranges.filter { it.upper == 60 && it.lower <= 60 }.maxByOrNull { it.lower }
+        if (preview60 == null) {
             if (warnedPreview60.put(activity, true) == null) {
-                Toast.makeText(
-                    activity,
-                    "当前镜头没有公开固定 60fps 预览范围；程序不会伪装成 60fps。",
-                    Toast.LENGTH_LONG
-                ).show()
+                Log.w("HK62Camera", "No preview FPS range reaching 60 was advertised: $ranges")
             }
             return
         }
 
-        val current = try {
-            builder.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE)
-        } catch (_: Throwable) {
-            null
-        }
-        if (current == fixed60) return
+        val current = try { builder.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE) }
+        catch (_: Throwable) { null }
+        if (current == preview60) return
 
         cameraHandler.post {
             if (activeController != null || activity.isFinishing) return@post
             try {
-                builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fixed60)
+                builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, preview60)
                 session.setRepeatingRequest(builder.build(), callback, cameraHandler)
-            } catch (_: Throwable) {
-                // The camera may be between sessions. The watcher retries after the next preview opens.
+            } catch (t: Throwable) {
+                Log.w("HK62Camera", "Preview FPS request not accepted: $preview60", t)
             }
         }
     }
@@ -255,6 +276,71 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(activity, 10) }
         column.addView(card, minOf(3, column.childCount), lp)
+    }
+
+    private fun injectMomentCaptureCard(activity: Activity) {
+        val settings = readField(activity, "settings") as? ViewGroup ?: return
+        if (settings.visibility != View.VISIBLE) return
+        val scroll = findDescendant(settings) { it is ScrollView } as? ScrollView ?: return
+        val column = findContentColumn(scroll) ?: return
+        if (column.findViewWithTag<View>(MOMENT_TAG) != null) return
+        val card = buildMomentCaptureCard(activity).apply { tag = MOMENT_TAG }
+        val lp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(activity, 10) }
+        column.addView(card, minOf(4, column.childCount), lp)
+    }
+
+    private fun buildMomentCaptureCard(activity: Activity): View {
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(activity, 15), dp(activity, 13), dp(activity, 15), dp(activity, 13))
+            background = rounded(0xFF18181B.toInt(), dp(activity, 16), 0x24FFFFFF)
+        }
+        val title = TextView(activity).apply {
+            text = "显影瞬间捕获"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        val hint = TextView(activity).apply {
+            text = "保存快门冻结时原版反相滤镜处理后的画面，替换普通成片，不额外生成第二张。"
+            textSize = 11.5f
+            setTextColor(0xFF9C9CA4.toInt())
+            setPadding(0, dp(activity, 3), 0, dp(activity, 10))
+        }
+        val toggle = TextView(activity).apply {
+            gravity = Gravity.CENTER
+            textSize = 13f
+            setPadding(dp(activity, 12), dp(activity, 11), dp(activity, 12), dp(activity, 11))
+            isClickable = true
+            isFocusable = true
+        }
+        fun refresh() {
+            val enabled = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_INSTANT_CAPTURE, false)
+            toggle.text = if (enabled) "显影瞬间捕获：开启" else "显影瞬间捕获：关闭"
+            toggle.setTextColor(if (enabled) Color.WHITE else 0xFFC4C4CA.toInt())
+            toggle.background = rounded(
+                if (enabled) ORANGE else 0xFF29292E.toInt(),
+                dp(activity, 11),
+                0x30FFFFFF
+            )
+        }
+        toggle.setOnClickListener {
+            val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            prefs.edit().putBoolean(
+                KEY_INSTANT_CAPTURE,
+                !prefs.getBoolean(KEY_INSTANT_CAPTURE, false)
+            ).apply()
+            refresh()
+        }
+        refresh()
+        card.addView(title)
+        card.addView(hint)
+        card.addView(toggle)
+        return card
     }
 
     private fun findContentColumn(scroll: ScrollView): LinearLayout? {
@@ -334,10 +420,33 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putString(KEY_VIDEO_PROFILE, preset.key).apply()
         }
+        val eisToggle = TextView(activity).apply {
+            gravity = Gravity.CENTER
+            textSize = 12.5f
+            setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                val enabled = !prefs.getBoolean(KEY_VIDEO_EIS, false)
+                prefs.edit().putBoolean(KEY_VIDEO_EIS, enabled).apply()
+                refreshEisText(this, enabled)
+            }
+        }
+        refreshEisText(eisToggle, activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_VIDEO_EIS, false))
         card.addView(title)
         card.addView(hint)
         card.addView(selector)
+        card.addView(eisToggle)
         return card
+    }
+
+    private fun refreshEisText(view: TextView, enabled: Boolean) {
+        view.text = if (enabled) "电子防抖 EIS：开启（设备支持时生效）" else "电子防抖 EIS：关闭"
+        view.setTextColor(if (enabled) Color.WHITE else 0xFFC4C4CA.toInt())
+        view.background = rounded(if (enabled) 0xFF3A3027.toInt() else 0xFF29292E.toInt(),
+            dp(view.context, 10), 0x30FFFFFF)
     }
 
     /**
@@ -482,48 +591,62 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         val size: Size,
         val fps: Int,
         val range: Range<Int>,
-        val bitRate: Int
+        val bitRate: Int,
+        val highSpeed: Boolean
     )
 
-    /** Only the user's selected fixed profile is considered. There is no silent 60 -> 30 fallback. */
+    /**
+     * Uses only Camera2-advertised combinations. Prefer standard exact FPS, then
+     * constrained high-speed exact FPS; allow an advertised upper-60 range for
+     * diagnostics, but the measured MP4 cadence remains the final truth.
+     */
     private fun chooseProfile(chars: CameraCharacteristics, preset: VideoPreset): Profile? {
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
-        val size = try {
-            map.getOutputSizes(MediaCodec::class.java)?.firstOrNull {
-                it.width == preset.width && it.height == preset.height
-            }
-        } catch (_: Throwable) {
-            null
-        } ?: return null
+        val requestedSize = Size(preset.width, preset.height)
+        val standardSizes = try { map.getOutputSizes(MediaCodec::class.java)?.toList().orEmpty() }
+            catch (_: Throwable) { emptyList() }
+        val highSizes = try { map.highSpeedVideoSizes?.toList().orEmpty() }
+            catch (_: Throwable) { emptyList() }
+        val size = standardSizes.firstOrNull { it == requestedSize }
+            ?: highSizes.firstOrNull { it == requestedSize }
+            ?: return null
 
         val fixedRange = Range(preset.fps, preset.fps)
-        val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+        val normalRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.toList().orEmpty()
-        if (!ranges.contains(fixedRange)) return null
+        val normalExact = normalRanges.firstOrNull { it == fixedRange }
+        val normalUpper = normalRanges.filter { it.upper == preset.fps && it.lower <= preset.fps }
+            .maxByOrNull { it.lower }
+        val highRanges = try { map.getHighSpeedVideoFpsRangesFor(size)?.toList().orEmpty() }
+            catch (_: Throwable) { emptyList() }
+        val highExact = highRanges.firstOrNull { it == fixedRange }
+        val highUpper = highRanges.filter { it.upper == preset.fps && it.lower <= preset.fps }
+            .maxByOrNull { it.lower }
 
-        val minFrameDuration = try {
-            map.getOutputMinFrameDuration(MediaCodec::class.java, size)
-        } catch (_: Throwable) {
-            0L
+        val selection = when {
+            normalExact != null -> normalExact to false
+            highExact != null -> highExact to true
+            normalUpper != null -> normalUpper to false
+            highUpper != null -> highUpper to true
+            else -> return null
         }
-        if (minFrameDuration > 0L && minFrameDuration > 1_000_000_000L / preset.fps) {
-            return null
+
+        if (!selection.second) {
+            val minFrameDuration = try { map.getOutputMinFrameDuration(MediaCodec::class.java, size) }
+                catch (_: Throwable) { 0L }
+            if (minFrameDuration > 0L && minFrameDuration > 1_000_000_000L / preset.fps) return null
         }
 
         val encoders = try {
             VideoEncoderCapabilities.findAvcEncoders(size.width, size.height, preset.fps)
-        } catch (_: Throwable) {
-            emptyList()
-        }
+        } catch (_: Throwable) { emptyList() }
         val encoder = encoders.firstOrNull { it.hardwareAccelerated }
-            ?: encoders.firstOrNull()
-            ?: return null
+            ?: encoders.firstOrNull() ?: return null
 
         return Profile(
-            size = size,
-            fps = preset.fps,
-            range = fixedRange,
-            bitRate = preset.desiredBitRate.coerceIn(encoder.minBitRate, encoder.maxBitRate)
+            size = size, fps = preset.fps, range = selection.first,
+            bitRate = preset.desiredBitRate.coerceIn(encoder.minBitRate, encoder.maxBitRate),
+            highSpeed = selection.second
         )
     }
 
@@ -572,6 +695,10 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         }
 
         val callbackExecutor = Executor { command -> main.post(command) }
+        lastMeasuredFps = 0.0
+        lastEisState = null
+        val eisRequested = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_VIDEO_EIS, false)
         val output = File(activity.cacheDir, "HK_VIDEO_${System.currentTimeMillis()}.mp4")
 
         cameraHandler.post {
@@ -594,7 +721,9 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                     fps = profile.fps,
                     bitRate = profile.bitRate,
                     orientationHint = orientationHint,
-                    physicalCameraId = physicalId
+                    physicalCameraId = physicalId,
+                    highSpeed = profile.highSpeed,
+                    stabilizationEnabled = eisRequested && !profile.highSpeed
                 )
                 activeController = controller
                 ownerActivity = WeakReference(activity)
@@ -614,7 +743,11 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                     }
 
                     override fun onStats(stats: com.xpanmode.app.prototype.CameraPreviewFpsMonitor.Stats) {
-                        // Quiet by design: no diagnostics or extra controls over the original viewfinder.
+                        lastMeasuredFps = stats.measuredFps
+                    }
+
+                    override fun onStabilizationState(enabled: Boolean?) {
+                        lastEisState = enabled
                     }
 
                     override fun onFrameFailure(reason: Int) {
@@ -632,7 +765,15 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                                 val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                                 VideoMediaStorePublisher.publish(activity, file, "HassleKam_${stamp}.mp4")
                                 main.post {
-                                    Toast.makeText(activity, "录像已保存到 Movies/Hassle Kam。", Toast.LENGTH_LONG).show()
+                                    val fpsText = if (lastMeasuredFps > 0.0) String.format(Locale.US, "%.1f", lastMeasuredFps) else "未知"
+                                    val eisText = when {
+                                        profile.highSpeed && eisRequested -> "高帧率路径未启用 EIS"
+                                        lastEisState == true -> "EIS 已确认开启"
+                                        lastEisState == false -> "EIS 未生效"
+                                        eisRequested -> "EIS 状态未返回"
+                                        else -> "EIS 关闭"
+                                    }
+                                    Toast.makeText(activity, "录像已保存；实测约 ${fpsText}fps；${eisText}。", Toast.LENGTH_LONG).show()
                                 }
                             } catch (t: Throwable) {
                                 main.post {
@@ -662,7 +803,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                                 }
                             }, 1800L)
                         }
-                        Toast.makeText(activity, "录像未能完成：\$message", Toast.LENGTH_LONG).show()
+                        Toast.makeText(activity, "录像未能完成：$message", Toast.LENGTH_LONG).show()
                     }
                 })
                 if (!accepted) {
@@ -729,6 +870,94 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         recordingShutter = null
         originalShutterForeground = null
         originalShutterAlpha = 1f
+    }
+
+    /**
+     * The original takePhoto() has already frozen the TextureView frame and
+     * applied XpanFilter.invertMatrix() to CameraLayout.getFreeze(). Capture
+     * that exact filtered bitmap immediately, before the original grey/fly
+     * animation clears the effect.
+     */
+    private fun captureInstantFrameInternal(activity: Activity) {
+        val enabled = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_INSTANT_CAPTURE, false)
+        if (!enabled) {
+            synchronized(pendingInstantFrames) { pendingInstantFrames.remove(activity)?.recycle() }
+            return
+        }
+        var rendered: Bitmap? = null
+        try {
+            val source = readField(activity, "frozenBmp") as? Bitmap
+                ?: throw IllegalStateException("原版冻结帧尚未准备好")
+            val ui = readField(activity, "ui") ?: throw IllegalStateException("相机界面不可用")
+            val freeze = invokeNoArg(ui, "getFreeze") as? ImageView
+                ?: throw IllegalStateException("显影画面不可用")
+            val filter = freeze.colorFilter
+                ?: throw IllegalStateException("原版反相滤镜尚未应用")
+            rendered = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { colorFilter = filter }
+            Canvas(rendered!!).drawBitmap(source, 0f, 0f, paint)
+            synchronized(pendingInstantFrames) {
+                pendingInstantFrames.put(activity, rendered!!)?.recycle()
+            }
+            Log.i("HK62Instant", "Captured original negative frame ${source.width}x${source.height}")
+        } catch (t: Throwable) {
+            try { rendered?.recycle() } catch (_: Throwable) {}
+            Log.e("HK62Instant", "Could not cache the original negative frame", t)
+            synchronized(pendingInstantFrames) { pendingInstantFrames.remove(activity)?.recycle() }
+        }
+    }
+
+    /**
+     * Overwrites the same URI returned by PhotoProcessor, so this mode leaves
+     * one gallery item: the original frozen frame with the exact UI ColorFilter.
+     * The normal JPEG is backed up in memory and restored if replacement fails.
+     */
+    private fun replaceInstantPhotoInternal(activity: Activity, saved: Any?) {
+        val enabled = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_INSTANT_CAPTURE, false)
+        if (!enabled) { synchronized(pendingInstantFrames) { pendingInstantFrames.remove(activity)?.recycle() }; return }
+        val frame = synchronized(pendingInstantFrames) { pendingInstantFrames.remove(activity) }
+        if (frame == null) {
+            Log.w("HK62Instant", "No instant frame was cached; the normal photo remains in the gallery")
+            return
+        }
+        var originalBytes: ByteArray? = null
+        var replaced = false
+        try {
+            val uri = invokeNoArg(saved ?: throw IllegalStateException("Saved photo record unavailable"), "getUri") as? Uri
+                ?: throw IllegalStateException("Saved photo URI unavailable")
+            originalBytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("Could not back up the original JPEG")
+            activity.contentResolver.openOutputStream(uri, "wt")?.use { output ->
+                if (!frame.compress(Bitmap.CompressFormat.JPEG, 100, output)) {
+                    throw IllegalStateException("JPEG encoding failed")
+                }
+                output.flush()
+            } ?: throw IllegalStateException("Could not reopen the photo URI")
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DATE_MODIFIED, System.currentTimeMillis() / 1000L)
+            }
+            activity.contentResolver.update(uri, values, null, null)
+            replaced = true
+            Log.i("HK62Instant", "Replaced the normal JPEG with the filtered frozen frame: ${frame.width}x${frame.height}")
+        } catch (t: Throwable) {
+            Log.e("HK62Instant", "Instant-frame replacement failed; restoring the original JPEG", t)
+            try {
+                val uri = invokeNoArg(saved ?: return, "getUri") as? Uri
+                val backup = originalBytes
+                if (uri != null && backup != null) {
+                    activity.contentResolver.openOutputStream(uri, "wt")?.use { it.write(backup); it.flush() }
+                }
+            } catch (restoreError: Throwable) {
+                Log.e("HK62Instant", "Original JPEG restore also failed", restoreError)
+            }
+            main.post {
+                Toast.makeText(activity, "显影瞬间捕获失败，已尽力保留原照片。", Toast.LENGTH_LONG).show()
+            }
+        } finally {
+            try { frame.recycle() } catch (_: Throwable) {}
+        }
     }
 
     private fun isVideoMode(activity: Activity): Boolean =
