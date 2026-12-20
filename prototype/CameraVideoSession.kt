@@ -40,6 +40,7 @@ class CameraVideoSession(
     interface Listener {
         fun onStarted()
         fun onStats(stats: CameraPreviewFpsMonitor.Stats)
+        fun onFrameFailure(reason: Int) {}
         fun onError(message: String, cause: Throwable? = null)
     }
 
@@ -190,7 +191,6 @@ class CameraVideoSession(
         } catch (t: Throwable) {
             dispatchError(listener, "Unable to start Camera2 recording preview.", t)
             try { session.close() } catch (_: Exception) {}
-            captureSession = null
         }
     }
 
@@ -212,10 +212,7 @@ class CameraVideoSession(
             failure: CaptureFailure
         ) {
             val target = listener ?: return
-            dispatchError(
-                target,
-                "A camera frame failed while recording (reason=${failure.reason})."
-            )
+            callbackExecutor.execute { target.onFrameFailure(failure.reason) }
         }
 
         override fun onCaptureSequenceCompleted(
@@ -234,6 +231,8 @@ class CameraVideoSession(
         ) {
             if (sequenceId == repeatingSequenceId && isStopping) {
                 finishStopCallback()
+            } else if (sequenceId == repeatingSequenceId) {
+                dispatchError(listener, "The repeating recording request was aborted unexpectedly.")
             }
         }
     }
