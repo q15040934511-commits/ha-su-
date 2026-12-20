@@ -1,5 +1,8 @@
 package com.xpanmode.app.prototype
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaCodec
@@ -18,6 +21,7 @@ import kotlin.math.min
  * The owning VideoRecorder drains the encoder output into the shared MP4 muxer.
  */
 internal class AacAudioCapture(
+    context: Context,
     val sampleRate: Int = DEFAULT_SAMPLE_RATE,
     val channelCount: Int = 1,
     val bitRate: Int = DEFAULT_BIT_RATE
@@ -41,6 +45,12 @@ internal class AacAudioCapture(
         require(sampleRate > 0)
         require(channelCount == 1 || channelCount == 2)
         require(bitRate > 0)
+        check(
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        ) {
+            "RECORD_AUDIO permission is required before initializing the microphone."
+        }
 
         val channelMask = if (channelCount == 1) {
             AudioFormat.CHANNEL_IN_MONO
