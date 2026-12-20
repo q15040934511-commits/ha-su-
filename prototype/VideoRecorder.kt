@@ -120,7 +120,6 @@ class VideoRecorder(
         check(!thread.isAlive) { "Encoder drain timed out; output may be incomplete" }
         val failure = workerError
         val finished = recordingFinished
-        releaseResources()
         if (failure != null) {
             outputFile.delete()
             throw IOException("Video encoding failed", failure)
@@ -133,6 +132,8 @@ class VideoRecorder(
             outputFile.delete()
             throw IOException("MP4 output was not created or is empty.")
         }
+        // Keep the encoder Surface and codec alive until the Camera2 session
+        // that targets this Surface has reported onClosed().
         return outputFile
     }
 
@@ -184,6 +185,22 @@ class VideoRecorder(
         } catch (t: Throwable) {
             workerError = t
         }
+    }
+
+    /**
+     * Release the encoder Surface only after the Camera2 session that targeted
+     * it has completed its close callback. stop() finalizes the MP4 but keeps
+     * this Surface alive until this method is called.
+     */
+    @Synchronized
+    fun releaseAfterSessionClosed() {
+        check(recordingFinished) {
+            "The encoder stream must reach EOS before normal resource release."
+        }
+        check(worker?.isAlive != true) {
+            "Encoder worker is still active; refusing to release resources concurrently."
+        }
+        releaseResources()
     }
 
     @Synchronized
