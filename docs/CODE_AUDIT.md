@@ -73,6 +73,7 @@
 ## 当前 Android 工程结构
 
 - app/ 是 Android Application 模块，包含应用 Manifest、CAMERA/RECORD_AUDIO 权限声明、原生 MainActivity 与预览/拍照/录像按钮。
+- PhotoMediaStorePublisher 将已拍摄 JPEG/DNG 放入 Pictures/Hassle Kam；VideoMediaStorePublisher 将完成 MP4 放入 Movies/Hassle Kam。
 - app/build.gradle.kts 直接编译共享的 prototype/ 源码，避免维护两份核心实现。
 - prototype-compile/ 继续独立编译核心模块并运行纯 JVM 单元测试。
 - CI 执行两个模块的 Kotlin 编译、Lint 和 app:assembleDebug。CI 会构建 Debug APK，但当前工作流不上传 APK Artifact。
