@@ -1,5 +1,11 @@
 # Hassle Kam 改造研究日志
 
+## 当前状态（2026-12-20 更新）
+
+- 独立 Kotlin 改造模块已通过 GitHub Actions 的 `:prototype-compile:compileDebugKotlin` 编译任务；最近一次通过运行是 `50607925369`，编译提交 `ea2b2540866c88ec594a1419ec34eba01ef6cb0`，日志显示 `BUILD SUCCESSFUL in 31s`。
+- 该任务只编译 Android Library 中的 Kotlin 原型源码，不执行 APK / AAB 打包。
+- 模块尚未集成进与用户 6.2 APK 对应的完整 Android 工程，且尚未经过 Android Lint、iQOO Z9 真机能力诊断、真实 60 FPS 测量或录像播放测试。
+
 ## 项目工作约定
 
 - 本仓库 `ha-su-` 是私人研究日志，不以对外展示为目标。
@@ -48,19 +54,24 @@
 
 ## 当前代码原型
 
-- `prototype/CameraFpsPolicy.kt`
-- `prototype/VideoRecorder.kt`
+当前仓库包含以下独立 Kotlin 模块：
+- `CameraFpsPolicy.kt`、`CameraPreviewFpsMonitor.kt`
+- `CameraPhotoPreviewSession.kt`、`CameraVideoSession.kt`
+- `CameraSessionSupportProbe.kt`、`Camera2Diagnostics.kt`
+- `VideoEncoderCapabilities.kt`、`VideoRecorder.kt`
+- `VideoRecordingController.kt`、`VideoMediaStorePublisher.kt`
 
-两者是独立 Kotlin 原型，尚未整合进完整 Android 工程，尚未声称通过 Gradle 编译或真机测试。集成前要先解决上游源码使用许可问题。
+这些模块已经通过独立 Android Library 编译任务；但尚未整合进与用户 6.2 APK 对应的完整 Android 工程，也没有真机测试。
 
 ## 下一轮必须做的事
 
-1. 确认 APK 与上游源码快照是否为同一版本，比较包名、版本号、代码结构与关键类逻辑。
-2. 获取可合法修改的完整工程来源或明确授权。
-3. 把 CameraFpsPolicy 接入 LensRepository，并将帧率请求加入 CameraController 的 Session 参数与 repeating request。
-4. 新增 SENSOR_TIMESTAMP 统计与设备诊断导出。
-5. 将 VideoRecorder 接入独立 CameraCaptureSession，并处理相机与编码器生命周期。
-6. 编译、静态检查、真机测试；记录每个镜头、光照、录像分辨率、帧率和温控结果。
+1. 取得可合法修改、且与用户 6.2 APK 对应的完整工程或明确授权；不要把上游部分公开代码当成完整开源工程。
+2. 在 iQOO Z9 上运行 `Camera2Diagnostics.createReport()`，导出所有后置镜头的 AE FPS ranges、输出尺寸、最短帧间隔和编码器能力。
+3. 运行 `CameraSessionSupportProbe`，逐一检查 Preview + JPEG、Preview + JPEG + RAW、Preview + Encoder 的会话组合。
+4. 把 `CameraPreviewFpsMonitor` 接入真实预览回调，测量每颗镜头在明亮 / 室内 / 暗光和持续运行时的实际帧率。
+5. 在目标机完成 1080p30 / 1080p60 无声录像的播放、时长、帧数、掉帧和温控验证。
+6. 通过上述实验决定采用组合式照片 Session，还是预览优先 + 快门时切换 still Session。
+7. 后续加入 AAC 音轨、实时 LUT、防抖与录像中拍照时，分别建立独立实验，不与首期稳定性混在一起。
 
 
 ## 2026-12-20：源码复核与第一批代码原型
@@ -89,11 +100,11 @@
 - VideoRecorder：编码线程失败时先释放资源，再向调用方报告错误。
 - VideoEncoderCapabilities：单独验证 AVC 编码器的尺寸 / 帧率组合，不把编码器能力等同于 Camera2 能力。
 
-### 尚未完成 / 不能夸大的事项
-- 本仓库目前仍不是完整 Android 工程。
+### 第一阶段的历史待办（已被后续进展部分取代）
+- 当时尚未建立独立 Android 编译壳；后续已新增 `prototype-compile/` 和 GitHub Actions 工作流，并通过 Kotlin 编译。
 - 上游 README 的版本标记与用户提供的 APK 版本不同，未证明源码与 APK 一一对应。
 - 上游仓库没有发现 LICENSE 文件；未取得明确授权前，不复制上游完整源文件。
-- 当前代码原型没有完成 Gradle 编译、Lint、设备安装或真机测试。
+- Android Lint、设备安装和真机测试仍未完成。
 - Camera2 预览 60 FPS 与录像多 Surface 组合必须在 iQOO Z9 实测；理论参数不等于硬件保证。
 
 
