@@ -189,8 +189,10 @@ class CameraVideoSession(
                 listener?.onStarted()
             }
         } catch (t: Throwable) {
+            // Keep the session reference intact. The controller receives the
+            // error and closes the session through close(onClosed), so it can
+            // wait for Camera2 to stop referencing the encoder Surface.
             dispatchError(listener, "Unable to start Camera2 recording preview.", t)
-            try { session.close() } catch (_: Exception) {}
         }
     }
 
