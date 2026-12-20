@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CameraDevice
 import android.os.Handler
 import android.util.Range
@@ -104,6 +105,9 @@ class VideoRecordingController(
                     fps = fps,
                     bitRate = bitRate,
                     orientationHint = orientationHint,
+                    cameraTimestampSource = characteristics.get(
+                        CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE
+                    ) ?: CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN,
                     onAudioError = { error ->
                         fail("Microphone/AAC capture failed.", error)
                     }
@@ -138,7 +142,8 @@ class VideoRecordingController(
                     targetFps = fps,
                     onBeforeRepeating = {
                         videoRecorder.startAudioCapture()
-                    }
+                    },
+                    onFirstFrameTimestampNs = videoRecorder::setFirstCameraCaptureTimestampNs
                 )
 
                 val rejectedAfterSession = synchronized(lock) {
