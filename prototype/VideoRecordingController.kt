@@ -110,6 +110,22 @@ class VideoRecordingController(
                 )
                 val encoderSurface = videoRecorder.prepare()
 
+                val rejectedBeforeSession = synchronized(lock) {
+                    if (state != State.PREPARING || disposed) {
+                        true
+                    } else {
+                        // Register the prepared codec before constructing the
+                        // Camera2 session so any constructor/configuration error
+                        // can still find and release the encoder.
+                        recorder = videoRecorder
+                        false
+                    }
+                }
+                if (rejectedBeforeSession) {
+                    videoRecorder.abort()
+                    return@execute
+                }
+
                 val videoSession = CameraVideoSession(
                     cameraDevice = cameraDevice,
                     characteristics = characteristics,
@@ -125,16 +141,15 @@ class VideoRecordingController(
                     }
                 )
 
-                val rejected = synchronized(lock) {
+                val rejectedAfterSession = synchronized(lock) {
                     if (state != State.PREPARING || disposed) {
                         true
                     } else {
-                        recorder = videoRecorder
                         cameraSession = videoSession
                         false
                     }
                 }
-                if (rejected) {
+                if (rejectedAfterSession) {
                     // The Camera2 session must release its encoder Surface
                     // before the recorder is allowed to release that Surface.
                     videoSession.close {
