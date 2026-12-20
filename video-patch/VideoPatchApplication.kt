@@ -611,7 +611,6 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                 val accepted = controller.start(output, object : VideoRecordingController.Listener {
                     override fun onStateChanged(state: VideoRecordingController.State) {
                         if (state == VideoRecordingController.State.RECORDING) {
-                            recordingStartedAt = SystemClock.elapsedRealtime()
                             showRecordingIndicator(activity)
                         } else if (state == VideoRecordingController.State.STOPPING) {
                             showRecordingIndicator(activity)
