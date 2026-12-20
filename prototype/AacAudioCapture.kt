@@ -148,13 +148,15 @@ internal class AacAudioCapture(
     fun stopAndSignalEndOfStream() {
         if (!started) return
         stopRequested.set(true)
+        // AudioRecord.read(READ_BLOCKING) otherwise waits until another block
+        // arrives. stop() unblocks the reader so it can queue AAC EOS promptly.
+        try { audioRecord.stop() } catch (_: Exception) {}
 
         val thread = inputThread
         if (thread != null) {
             try {
                 thread.join(INPUT_STOP_TIMEOUT_MS)
                 if (thread.isAlive) {
-                    try { audioRecord.stop() } catch (_: Exception) {}
                     thread.join(INPUT_STOP_FALLBACK_MS)
                 }
             } catch (_: InterruptedException) {
