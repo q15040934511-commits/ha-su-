@@ -19,7 +19,7 @@
 
 本仓库不复制上游完整类文件，而是独立编写新的 Kotlin 模块，调用 Android 公共 API 完成所需能力：
 
-- Android Camera2：创建预览 / 拍照 / 录像会话。
+- Android Camera2：创建预览 / 拍照 / 录像会话；API 29 的 `CameraDevice.isSessionConfigurationSupported()` 用于预检查输出组合。
 - CameraCharacteristics 与 StreamConfigurationMap：读取设备镜头、输出尺寸和帧率能力。
 - CaptureRequest 与 SessionConfiguration：请求 AE FPS range，并在设备把该键公开为 Session Key 时提供初始 Session 参数。
 - CaptureResult.SENSOR_TIMESTAMP：测量相机实际输出帧间隔。
@@ -42,6 +42,7 @@
 | VideoRecordingController.kt | 协调录像生命周期 | 需完整 app 生命周期和 UI 接入 |
 | VideoMediaStorePublisher.kt | 发布 MP4 到相册 | 需在成功封装后调用 |
 | Camera2Diagnostics.kt | 导出设备能力报告 | 尚未在 iQOO Z9 上运行 |
+| CameraSessionSupportProbe.kt | 检查 Camera2 多 Surface Session 组合 | 仅检查组合可配置性，不保证真实 FPS |
 
 ## 4. 拍照预览与录像切换原则
 
