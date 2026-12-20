@@ -610,10 +610,16 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                 ownerActivity = WeakReference(activity)
                 val accepted = controller.start(output, object : VideoRecordingController.Listener {
                     override fun onStateChanged(state: VideoRecordingController.State) {
-                        if (state == VideoRecordingController.State.RECORDING) {
-                            showRecordingIndicator(activity)
-                        } else if (state == VideoRecordingController.State.STOPPING) {
-                            showRecordingIndicator(activity)
+                        when (state) {
+                            VideoRecordingController.State.PREPARING ->
+                                showRecordingIndicator(activity, preparing = true)
+                            VideoRecordingController.State.RECORDING ->
+                                showRecordingIndicator(activity, preparing = false)
+                            VideoRecordingController.State.STOPPING ->
+                                showRecordingIndicator(activity, preparing = true)
+                            VideoRecordingController.State.IDLE,
+                            VideoRecordingController.State.ERROR ->
+                                hideRecordingIndicator(activity)
                         }
                     }
 
@@ -640,7 +646,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                                 }
                             } catch (t: Throwable) {
                                 main.post {
-                                    Toast.makeText(activity, "录像文件已生成，但保存到相册失败：\${t.message}", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(activity, "录像文件已生成，但保存到相册失败：${t.message}", Toast.LENGTH_LONG).show()
                                 }
                             } finally {
                                 try { file.delete() } catch (_: Throwable) {}
@@ -699,7 +705,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
     }
 
     /** Draw the recording stop state on the original shutter, not as a floating banner. */
-    private fun showRecordingIndicator(activity: Activity) {
+    private fun showRecordingIndicator(activity: Activity, preparing: Boolean) {
         val ui = readField(activity, "ui") ?: return
         val shutter = invokeNoArg(ui, "getShutter") as? View ?: return
         if (recordingShutter?.get() !== shutter) {
@@ -709,7 +715,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         }
         val square = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(0xFFFF5B54.toInt())
+            setColor(if (preparing) 0xFFFFB454.toInt() else 0xFFFF5B54.toInt())
             cornerRadius = dp(activity, 4).toFloat()
             setSize(dp(activity, 17), dp(activity, 17))
         }
