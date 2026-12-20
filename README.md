@@ -69,3 +69,9 @@
 - No target-device tests yet. Read docs/SESSION_HANDOFF.md before continuing.
 ## 成熟录像架构参考
 - [录像架构案例对照研究](docs/VIDEO_ARCHITECTURE_CASE_STUDIES.md)：Google Camera Samples、Jetpack Camera App、Open Camera、FadCam、WebRTC 的具体源码做法与采用/不采用理由。
+## Final verification and APK (2026-12-20)
+- Kotlin/JVM tests + Android Lint + standalone app assemble: run 50646250156 success.
+- Final original Hassle Kam 6.2 video APK: run 50646931941 success.
+- Actions Artifact ID 17374312028; SHA-256 fee5321ed8d352a5cf19e07a9c47bd46c8e74aead9f37d89b0a37d739270a7dc.
+- The latest build notes distinguish fixed 1080p60 from bounded 4K30 ranges.
+- User-device testing has not yet been performed. Use docs/SESSION_HANDOFF.md for the exact next steps.

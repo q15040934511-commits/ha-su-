@@ -118,3 +118,16 @@ Purpose: validation workflow and accurate build notes.
 - Read docs/VIDEO_ARCHITECTURE_CASE_STUDIES.md before choosing another recording architecture.
 - It compares official Android Camera2/CameraX samples, Google Jetpack Camera App, Open Camera, FadCam and WebRTC with fixed source commits and specific classes/methods.
 - It documents which patterns are adopted (single source-of-truth controls, repeating request update, exact fps policy, CameraX feature-combination query, muxed sample PTS) and which approaches are too loose (range upper>=target as fixed FPS).
+## 12. Final CI and APK handoff (2026-12-20)
+
+- Latest repository branch HEAD after documentation: f107911214415c382044620a7df34b68192bbb03.
+- Kotlin/source validation run 50646250156: success. Steps compile sources, run JVM tests, run Android Lint and assemble debug APK all succeeded.
+- Final original Hassle Kam 6.2 APK run 50646931941: success. Download/verify exact Chinese base APK, compile helper DEX, patch original APK, write build notes and upload installable APK all succeeded.
+- Final Artifact ID: 17374312028.
+- Final Artifact URL: https://github.com/q15040934511-commits/ha-su-/actions/runs/50646931941/artifacts/17374312028.
+- Final APK SHA-256: fee5321ed8d352a5cf19e07a9c47bd46c8e74aead9f37d89b0a37d739270a7dc.
+- APK size: 8,152,246 bytes; package: com.xpanmode.app.cn.video.
+- Final build notes correctly distinguish fixed 1080p60 [60,60] from 4K30 bounded ranges (e.g. [15,30]); the latter can run below 30fps and must not be labeled fixed 30fps.
+- Local extracted file path during this session: /mnt/data/hk62-final-release-candidate/HassleKam-6.2-Video-Test.apk.
+- This is a GitHub Actions artifact, not a permanent GitHub Release. The workflow's apksigner verify and zip integrity steps passed.
+- Device acceptance remains outstanding: zoom/EV/MF/ISO/shutter/WB, focus trigger, Torch switching, 60fps, 4K30, EIS, MP4 PTS external cross-check, audio sync and long recording.

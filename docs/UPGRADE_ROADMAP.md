@@ -67,3 +67,8 @@
 - [ ] 主题 UI、毛玻璃、设置页主题选择、无框主题尚未修改运行代码，仍属 P1。
 ## Video case-study reference
 Before modifying the recording architecture again, read docs/VIDEO_ARCHITECTURE_CASE_STUDIES.md. It provides specific source paths, fixed commit references and adoption decisions for the official Android camera samples, Jetpack Camera App, Open Camera, FadCam and WebRTC.
+## Final CI status (2026-12-20)
+- [x] Current feature branch Kotlin compilation, JVM unit tests, Android Lint and standalone Debug APK assemble — run 50646250156 success.
+- [x] Final original 6.2 APK DEX compilation, Smali patch, APK rebuild, signature check and ZIP integrity — run 50646931941 success.
+- [x] Build notes distinguish fixed 1080p60 [60,60] and bounded 4K30 (upper=30) correctly.
+- [ ] User device validation remains outstanding.

@@ -162,3 +162,13 @@
 
 ### 新对话第一步
 先确认 run 50646250156 和 50646250058；若 build 通过，再安装最新 APK 做真机测试。若控制失败，根据日志区分 setter、Smali hook、反射、CaptureResult 和画面效果，做小范围修复，不要直接重写整个相机 UI。
+## 最终构建状态复核（2026-12-20，最新）
+
+- Kotlin / Camera 源码验证 run 50646250156：success。Compile、16+ JVM unit tests（含新增 VideoControlPolicyTest）、Android Lint、app Debug APK assemble 全部成功。
+- 最终说明版原版 6.2 APK run 50646931941：success。精确中文 6.2 base APK 下载/校验、patch helper DEX 编译、原 APK Smali patch、APK rebuild、build notes、installable artifact 上传均成功。
+- 最终 Actions Artifact ID：17374312028。
+- Artifact URL：https://github.com/q15040934511-commits/ha-su-/actions/runs/50646931941/artifacts/17374312028。
+- 最终 APK SHA-256：fee5321ed8d352a5cf19e07a9c47bd46c8e74aead9f37d89b0a37d739270a7dc。
+- APK 体积：8,152,246 bytes；包名 com.xpanmode.app.cn.video。
+- 最新说明已准确写明：1080p60 必须 [60,60]；4K30 优先 [30,30]，若只有 [15,30] 等 upper=30 的范围，实际 AE 帧率可能低于 30，不再称为固定 30。
+- 构建通过是代码/DEX/Smali/签名和 ZIP 完整性证据；仍未在用户手机安装并验收。
