@@ -45,7 +45,7 @@ class VideoRecorder(
     private var audioTrack = -1
     private var videoFormatReady = false
     private var audioFormatReady = false
-    private var audioCaptureStarted = false
+    @Volatile private var audioCaptureStarted = false
     private val pendingSamples = ArrayList<PendingSample>()
     private val stopRequested = java.util.concurrent.atomic.AtomicBoolean(false)
 
