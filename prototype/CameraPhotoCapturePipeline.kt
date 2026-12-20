@@ -47,6 +47,7 @@ class CameraPhotoCapturePipeline private constructor(
     private var pendingRawResult: TotalCaptureResult? = null
     private var pendingRawImage: Image? = null
     private var pendingOrientationDegrees = 0
+    private var outputFileReserved = false
 
     init {
         imageReader.setOnImageAvailableListener({ reader ->
@@ -84,12 +85,17 @@ class CameraPhotoCapturePipeline private constructor(
             pendingRawResult = null
             pendingRawImage = null
             pendingOrientationDegrees = photoOrientationDegrees
+            outputFileReserved = false
 
             try {
                 val parent = file.parentFile
                 if (parent != null && !parent.exists() && !parent.mkdirs()) {
                     throw IOException("Unable to create photo directory: ${parent.absolutePath}")
                 }
+                if (!file.createNewFile()) {
+                    throw IOException("The destination file already exists.")
+                }
+                outputFileReserved = true
 
                 val builder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
                 builder.addTarget(imageReader.surface)
@@ -226,7 +232,7 @@ class CameraPhotoCapturePipeline private constructor(
         val file = outputFile
         pendingRawImage?.close()
         clearPendingCapture()
-        if (file != null) {
+        if (file != null && outputFileReserved) {
             try { file.delete() } catch (_: Exception) {}
         }
         if (target != null) dispatchError(target, message, cause)
@@ -239,6 +245,7 @@ class CameraPhotoCapturePipeline private constructor(
         pendingRawResult = null
         pendingRawImage = null
         pendingOrientationDegrees = 0
+        outputFileReserved = false
     }
 
     fun close(onClosed: () -> Unit = {}) {
@@ -253,10 +260,15 @@ class CameraPhotoCapturePipeline private constructor(
             pendingRawImage = null
             if (inFlight) {
                 val target = activeListener
+                val file = outputFile
+                val reserved = outputFileReserved
                 if (target != null) {
                     dispatchError(target, "Photo capture was interrupted because the camera pipeline closed.")
                 }
                 clearPendingCapture()
+                if (reserved && file != null) {
+                    try { file.delete() } catch (_: Exception) {}
+                }
             }
             try { imageReader.close() } catch (_: Exception) {}
             callbackExecutor.execute(onClosed)
