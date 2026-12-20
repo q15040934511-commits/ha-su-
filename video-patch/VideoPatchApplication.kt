@@ -43,6 +43,7 @@ import android.widget.Toast
 import com.xpanmode.app.prototype.VideoMediaStorePublisher
 import com.xpanmode.app.prototype.VideoRecordingController
 import com.xpanmode.app.prototype.VideoEncoderCapabilities
+import com.xpanmode.app.prototype.CameraFpsPolicy
 import com.xpanmode.app.prototype.VideoControlPolicy
 import java.io.File
 import java.lang.ref.WeakReference
@@ -602,6 +603,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
 
     private data class Profile(
         val size: Size,
+        val previewSize: Size,
         val fps: Int,
         val range: Range<Int>,
         val bitRate: Int,
@@ -609,57 +611,82 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
     )
 
     /**
-     * Uses only Camera2-advertised combinations. Prefer standard exact FPS, then
-     * constrained high-speed exact FPS; allow an advertised upper-60 range for
-     * diagnostics, but the measured MP4 cadence remains the final truth.
+     * Standard profiles require a fixed normal Camera2 AE range.
+     * Preview and encoder stream durations are checked independently; a codec
+     * capability alone does not prove the combined camera session can sustain.
      */
     private fun chooseProfile(chars: CameraCharacteristics, preset: VideoPreset): Profile? {
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
         val requestedSize = Size(preset.width, preset.height)
-        val standardSizes = try { map.getOutputSizes(MediaCodec::class.java)?.toList().orEmpty() }
-            catch (_: Throwable) { emptyList() }
-        val highSizes = try { map.highSpeedVideoSizes?.toList().orEmpty() }
-            catch (_: Throwable) { emptyList() }
-        val size = standardSizes.firstOrNull { it == requestedSize }
-            ?: highSizes.firstOrNull { it == requestedSize }
-            ?: return null
+        val standardSizes = try {
+            map.getOutputSizes(MediaCodec::class.java)?.toList().orEmpty()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val size = standardSizes.firstOrNull { it == requestedSize } ?: return null
 
-        val fixedRange = Range(preset.fps, preset.fps)
         val normalRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.toList().orEmpty()
-        val normalExact = normalRanges.firstOrNull { it == fixedRange }
-        val normalUpper = normalRanges.filter { it.upper == preset.fps && it.lower <= preset.fps }
-            .maxByOrNull { it.lower }
-        val highRanges = try { map.getHighSpeedVideoFpsRangesFor(size)?.toList().orEmpty() }
-            catch (_: Throwable) { emptyList() }
-        val highExact = highRanges.firstOrNull { it == fixedRange }
-        val highUpper = highRanges.filter { it.upper == preset.fps && it.lower <= preset.fps }
-            .maxByOrNull { it.lower }
+        val exactRange = normalRanges.firstOrNull {
+            it.lower == preset.fps && it.upper == preset.fps
+        } ?: return null
+        if (!VideoControlPolicy.hasExactFpsRange(
+                normalRanges.map { it.lower to it.upper },
+                preset.fps
+            )
+        ) return null
 
-        val selection = when {
-            normalExact != null -> normalExact to false
-            highExact != null -> highExact to true
-            normalUpper != null -> normalUpper to false
-            highUpper != null -> highUpper to true
-            else -> return null
+        val encoderDurationNs = try {
+            map.getOutputMinFrameDuration(MediaCodec::class.java, size)
+        } catch (_: Throwable) {
+            0L
+        }
+        if (!VideoControlPolicy.frameDurationSupports(preset.fps, encoderDurationNs)) {
+            Log.w(
+                "HK62Camera",
+                "Encoder output duration is unknown or exceeds the target frame budget: " +
+                    encoderDurationNs + "ns for " + preset.fps + "fps"
+            )
+            return null
         }
 
-        if (!selection.second) {
-            val minFrameDuration = try { map.getOutputMinFrameDuration(MediaCodec::class.java, size) }
-                catch (_: Throwable) { 0L }
-            if (minFrameDuration > 0L && minFrameDuration > 1_000_000_000L / preset.fps) return null
+        val previewSelection = CameraFpsPolicy.choose(
+            characteristics = chars,
+            targetAspectRatio = preset.width.toFloat() / preset.height.toFloat(),
+            targetFps = preset.fps,
+            maxWidth = minOf(1920, preset.width),
+            maxHeight = minOf(1440, preset.height),
+            requireExactRange = true,
+            requireKnownDuration = true
+        )
+        val previewSize = previewSelection.size ?: run {
+            Log.w("HK62Camera", "No compatible preview stream: " + previewSelection.reason)
+            return null
         }
+        val previewDurationNs = previewSelection.minimumFrameDurationNs ?: return null
+        if (!VideoControlPolicy.frameDurationSupports(
+                preset.fps,
+                previewDurationNs,
+                encoderDurationNs
+            )
+        ) return null
 
         val encoders = try {
             VideoEncoderCapabilities.findAvcEncoders(size.width, size.height, preset.fps)
-        } catch (_: Throwable) { emptyList() }
+        } catch (_: Throwable) {
+            emptyList()
+        }
         val encoder = encoders.firstOrNull { it.hardwareAccelerated }
-            ?: encoders.firstOrNull() ?: return null
+            ?: encoders.firstOrNull()
+            ?: return null
 
         return Profile(
-            size = size, fps = preset.fps, range = selection.first,
+            size = size,
+            previewSize = previewSize,
+            fps = preset.fps,
+            range = exactRange,
             bitRate = preset.desiredBitRate.coerceIn(encoder.minBitRate, encoder.maxBitRate),
-            highSpeed = selection.second
+            highSpeed = false
         )
     }
 
@@ -721,21 +748,22 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
 
             cameraHandler.postDelayed({
                 if (activity.isFinishing) return@postDelayed
-                if (profile.highSpeed) {
-                    val texture = readField(activity, "ui")?.let { invokeNoArg(it, "getTexture") } as? TextureView
-                    val surfaceTexture = texture?.surfaceTexture
-                    if (surfaceTexture == null) {
-                        Toast.makeText(activity, "高速录像预览 Surface 尚未准备好。", Toast.LENGTH_LONG).show()
-                        restoreOriginalPhotoCamera(activity)
-                        return@postDelayed
-                    }
-                    try {
-                        surfaceTexture.setDefaultBufferSize(profile.size.width, profile.size.height)
-                    } catch (t: Throwable) {
-                        Toast.makeText(activity, "无法切换高速预览尺寸：${t.message}", Toast.LENGTH_LONG).show()
-                        restoreOriginalPhotoCamera(activity)
-                        return@postDelayed
-                    }
+                val texture = readField(activity, "ui")?.let { invokeNoArg(it, "getTexture") } as? TextureView
+                val surfaceTexture = texture?.surfaceTexture
+                if (surfaceTexture == null) {
+                    Toast.makeText(activity, "录像预览 Surface 尚未准备好。", Toast.LENGTH_LONG).show()
+                    restoreOriginalPhotoCamera(activity)
+                    return@postDelayed
+                }
+                try {
+                    surfaceTexture.setDefaultBufferSize(
+                        profile.previewSize.width,
+                        profile.previewSize.height
+                    )
+                } catch (t: Throwable) {
+                    Toast.makeText(activity, "无法设置录像预览尺寸：${t.message}", Toast.LENGTH_LONG).show()
+                    restoreOriginalPhotoCamera(activity)
+                    return@postDelayed
                 }
                 val controller = VideoRecordingController(
                     context = activity,
@@ -798,6 +826,10 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                                 VideoMediaStorePublisher.publish(activity, file, "HassleKam_${stamp}.mp4")
                                 main.post {
                                     val fpsText = if (lastMeasuredFps > 0.0) String.format(Locale.US, "%.1f", lastMeasuredFps) else "未知"
+                                    val encoded = controller.lastEncodedVideoStats
+                                    val encodedFpsText = encoded?.effectiveFps
+                                        ?.let { String.format(Locale.US, "%.1f", it) } ?: "未知"
+                                    val encodedFramesText = encoded?.sampleCount?.toString() ?: "0"
                                     val eisText = when {
                                         profile.highSpeed && eisRequested -> "高帧率路径未启用 EIS"
                                         lastEisState == true -> "EIS 已确认开启"
@@ -805,7 +837,11 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                                         eisRequested -> "EIS 状态未返回"
                                         else -> "EIS 关闭"
                                     }
-                                    Toast.makeText(activity, "录像已保存；实测约 ${fpsText}fps；${eisText}。", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(
+                                        activity,
+                                        "录像已保存；Camera2约${fpsText}fps；MP4约${encodedFpsText}fps（${encodedFramesText}帧）；${eisText}。",
+                                        Toast.LENGTH_LONG
+                                    ).show()
                                 }
                             } catch (t: Throwable) {
                                 main.post {

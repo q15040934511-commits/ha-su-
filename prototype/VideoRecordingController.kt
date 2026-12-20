@@ -71,6 +71,10 @@ class VideoRecordingController(
     private var cleanupStarted = false
     private var disposed = false
 
+    @Volatile
+    var lastEncodedVideoStats: VideoRecorder.EncodedVideoStats? = null
+        private set
+
     /**
      * Returns false when another recording operation is already active.
      * The output file is a private temporary file; publish it to MediaStore
@@ -96,6 +100,7 @@ class VideoRecordingController(
             this.listener = listener
             outputFile = file
             cleanupStarted = false
+            lastEncodedVideoStats = null
         }
         notifyState(State.PREPARING)
 
@@ -258,6 +263,7 @@ class VideoRecordingController(
             worker.execute {
                 try {
                     val saved = activeRecorder.stop()
+                    lastEncodedVideoStats = activeRecorder.getEncodedVideoStats()
                     session.close {
                         worker.execute {
                             try {

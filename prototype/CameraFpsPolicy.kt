@@ -3,138 +3,119 @@ package com.xpanmode.app.prototype
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
-import android.hardware.camera2.params.StreamConfigurationMap
 import android.util.Range
 import android.util.Size
 import kotlin.math.abs
+import kotlin.math.ceil
 
 /**
- * Selects a preview stream using both AE FPS ranges and the minimum frame
- * durations of every output that will be configured in the same session.
- *
- * A chosen range is a request, not an FPS guarantee. The real camera cadence
- * must be measured from CaptureResult.SENSOR_TIMESTAMP.
+ * Selects a preview stream using its minimum frame duration and the required
+ * fixed AE FPS range. A request is not a guarantee: actual sensor timestamps
+ * and final encoded MP4 sample PTS must also be measured.
  */
 object CameraFpsPolicy {
-    data class AdditionalOutput(
-        val format: Int,
-        val size: Size,
-        val label: String
-    )
-
     data class Selection(
         val size: Size?,
         val fpsRange: Range<Int>?,
-        val exact60RangeAvailable: Boolean,
+        val exactTargetRangeAvailable: Boolean,
+        val targetFps: Int,
         val estimatedMaxFps: Double?,
-        val combinedMinFrameDurationNs: Long?,
-        val allOutputDurationsKnown: Boolean,
+        val minimumFrameDurationNs: Long?,
         val reason: String
     )
 
     fun choose(
         characteristics: CameraCharacteristics,
         targetAspectRatio: Float,
-        additionalOutputs: List<AdditionalOutput> = emptyList(),
+        targetFps: Int = 60,
         maxWidth: Int = 1920,
-        maxHeight: Int = 1440
+        maxHeight: Int = 1440,
+        requireExactRange: Boolean = true,
+        requireKnownDuration: Boolean = true
     ): Selection {
         require(targetAspectRatio > 0f && targetAspectRatio.isFinite())
+        require(targetFps > 0)
         require(maxWidth > 0 && maxHeight > 0)
 
         val map = characteristics.get(
             CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP
-        ) ?: return fallback("Camera2 did not expose a stream configuration map.")
-
-        val sizes = map.getOutputSizes(SurfaceTexture::class.java)
-            ?.filter { it.width <= maxWidth && it.height <= maxHeight }
-            .orEmpty()
-
-        if (sizes.isEmpty()) {
-            return fallback("No SurfaceTexture preview size matched the configured limits.")
-        }
+        ) ?: return fallback(targetFps, "Camera2 did not expose a stream configuration map.")
 
         val ranges = characteristics.get(
             CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES
         )?.toList().orEmpty()
+        val exact = ranges.firstOrNull { it.lower == targetFps && it.upper == targetFps }
+        val selectedRange = when {
+            exact != null -> exact
+            requireExactRange -> null
+            else -> ranges.filter { it.lower <= targetFps && it.upper >= targetFps }
+                .maxWithOrNull(
+                    compareBy<Range<Int>> { it.lower }
+                        .thenBy { -it.upper }
+                )
+        } ?: return fallback(
+            targetFps,
+            "The camera does not advertise the exact fixed " + targetFps + "-" + targetFps + " AE range.",
+            exact != null
+        )
 
-        val exact60 = ranges.firstOrNull { it.lower == 60 && it.upper == 60 }
-        val fpsRange = exact60 ?: ranges
-            .filter { it.lower <= 60 && it.upper >= 60 }
-            .maxWithOrNull(
-                compareBy<Range<Int>> { it.lower }
-                    .thenBy { -it.upper }
-            )
+        val sizes = map.getOutputSizes(SurfaceTexture::class.java)
+            ?.filter { it.width <= maxWidth && it.height <= maxHeight }
+            .orEmpty()
+        if (sizes.isEmpty()) {
+            return fallback(targetFps, "No SurfaceTexture preview size matched the configured limits.", exact != null)
+        }
 
-        val candidates = sizes.map { size ->
-            val durations = ArrayList<Long>()
-            durations += safeMinDuration(map, SurfaceTexture::class.java, size)
-            additionalOutputs.forEach { output ->
-                durations += safeMinDuration(map, output.format, output.size)
+        val frameBudgetNs = ceil(1_000_000_000.0 / targetFps).toLong()
+        data class Candidate(val size: Size, val durationNs: Long, val aspectError: Float)
+
+        val candidates = sizes.mapNotNull { size ->
+            val duration = try {
+                map.getOutputMinFrameDuration(SurfaceTexture::class.java, size)
+            } catch (_: Throwable) {
+                0L
             }
-
-            val allKnown = durations.all { it > 0L }
-            val knownMaximum = durations.filter { it > 0L }.maxOrNull()
-            val estimated = knownMaximum?.let { 1_000_000_000.0 / it }
-            val combined = if (allKnown) knownMaximum else null
-            val aspectError = abs(size.width.toFloat() / size.height - targetAspectRatio)
-            Candidate(size, combined, estimated, allKnown, aspectError)
+            if (requireKnownDuration && duration <= 0L) return@mapNotNull null
+            if (duration > 0L && duration > frameBudgetNs) return@mapNotNull null
+            Candidate(
+                size,
+                duration,
+                abs(size.width.toFloat() / size.height - targetAspectRatio)
+            )
         }
 
-        // Conservative candidates: every configured output duration is known
-        // and their slowest minimum frame duration can sustain 60 FPS.
-        val capable = candidates.filter {
-            it.allDurationsKnown &&
-                it.combinedMinDurationNs != null &&
-                it.combinedMinDurationNs <= FRAME_60_NS &&
-                it.aspectError <= MAX_ASPECT_ERROR
-        }
-
-        val aspectMatched = candidates.filter { it.aspectError <= MAX_ASPECT_ERROR }
-        val pool = when {
-            capable.isNotEmpty() -> capable
-            aspectMatched.isNotEmpty() -> aspectMatched
-            else -> candidates
-        }
-
+        val aspectCandidates = candidates.filter { it.aspectError <= MAX_ASPECT_ERROR }
+        val pool = if (aspectCandidates.isNotEmpty()) aspectCandidates else candidates
         val chosen = pool.maxWithOrNull(
             compareBy<Candidate> { it.size.width.toLong() * it.size.height }
                 .thenBy { -it.aspectError }
-        ) ?: return fallback("No usable preview candidate was found.")
+        ) ?: return fallback(
+            targetFps,
+            "No preview size has a known minimum frame duration compatible with " + targetFps + " FPS.",
+            exact != null
+        )
 
-        val canRequest60 = fpsRange != null
-        val durationCanSupport60 = chosen.combinedMinDurationNs?.let {
-            it <= FRAME_60_NS
-        } == true
-        val reason = when {
-            !canRequest60 ->
-                "This camera does not advertise an AE FPS range containing 60."
-            !chosen.allDurationsKnown ->
-                "At least one configured output has unknown minimum frame duration; real FPS must be measured."
-            !durationCanSupport60 ->
-                "The combined output streams report a minimum frame duration too slow for 60 FPS."
-            exact60 != null ->
-                "A fixed 60-60 AE range is advertised and the configured output durations permit a 60 FPS request."
-            else ->
-                "An AE range containing 60 is advertised, but it is not a fixed 60-60 range."
+        val maxFps = chosen.durationNs.takeIf { it > 0L }?.let {
+            1_000_000_000.0 / it.toDouble()
+        }
+        val reason = if (chosen.durationNs > 0L) {
+            "Exact fixed AE range and preview output duration are compatible with " + targetFps + " FPS."
+        } else {
+            "Preview duration is unknown; actual frame rate requires device measurement."
         }
 
         return Selection(
             size = chosen.size,
-            fpsRange = fpsRange,
-            exact60RangeAvailable = exact60 != null,
-            estimatedMaxFps = chosen.estimatedMaxFps,
-            combinedMinFrameDurationNs = chosen.combinedMinDurationNs,
-            allOutputDurationsKnown = chosen.allDurationsKnown,
+            fpsRange = selectedRange,
+            exactTargetRangeAvailable = exact != null,
+            targetFps = targetFps,
+            estimatedMaxFps = maxFps,
+            minimumFrameDurationNs = chosen.durationNs.takeIf { it > 0L },
             reason = reason
         )
     }
 
-    /**
-     * Session parameters are optional. Android only applies keys returned by
-     * CameraCharacteristics.getAvailableSessionKeys(). The same FPS range
-     * should also be applied to the repeating request.
-     */
+    /** Session parameters are optional; repeat the same FPS range on the request. */
     fun applySessionFpsIfSupported(
         characteristics: CameraCharacteristics,
         builder: CaptureRequest.Builder,
@@ -146,53 +127,24 @@ object CameraFpsPolicy {
         } catch (_: Exception) {
             null
         } ?: return false
-
-        if (!supported.contains(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE)) {
-            return false
-        }
-
+        if (!supported.contains(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE)) return false
         builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
         return true
     }
 
-    private data class Candidate(
-        val size: Size,
-        val combinedMinDurationNs: Long?,
-        val estimatedMaxFps: Double?,
-        val allDurationsKnown: Boolean,
-        val aspectError: Float
-    )
-
-    private fun safeMinDuration(
-        map: StreamConfigurationMap,
-        format: Int,
-        size: Size
-    ): Long = try {
-        map.getOutputMinFrameDuration(format, size)
-    } catch (_: Exception) {
-        0L
-    }
-
-    private fun <T : Any> safeMinDuration(
-        map: StreamConfigurationMap,
-        outputClass: Class<T>,
-        size: Size
-    ): Long = try {
-        map.getOutputMinFrameDuration(outputClass, size)
-    } catch (_: Exception) {
-        0L
-    }
-
-    private fun fallback(reason: String) = Selection(
+    private fun fallback(
+        targetFps: Int,
+        reason: String,
+        exactAvailable: Boolean = false
+    ) = Selection(
         size = null,
         fpsRange = null,
-        exact60RangeAvailable = false,
+        exactTargetRangeAvailable = exactAvailable,
+        targetFps = targetFps,
         estimatedMaxFps = null,
-        combinedMinFrameDurationNs = null,
-        allOutputDurationsKnown = false,
+        minimumFrameDurationNs = null,
         reason = reason
     )
 
-    private const val FRAME_60_NS = 16_666_667L
     private const val MAX_ASPECT_ERROR = 0.035f
 }

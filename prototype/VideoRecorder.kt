@@ -42,6 +42,17 @@ class VideoRecorder(
         val flags: Int
     )
 
+    data class EncodedVideoStats(
+        val sampleCount: Long,
+        val firstPtsUs: Long?,
+        val lastPtsUs: Long?,
+        val effectiveFps: Double?,
+        val p50FrameIntervalMs: Double?,
+        val p95FrameIntervalMs: Double?,
+        val droppedIntervals: Long,
+        val targetFps: Int
+    )
+
     private var videoCodec: MediaCodec? = null
     private var audioCapture: AacAudioCapture? = null
     private var muxer: MediaMuxer? = null
@@ -67,6 +78,11 @@ class VideoRecorder(
     private var lastAudioSourcePtsUs = -1L
     private var lastMuxedVideoPtsUs = -1L
     private var lastMuxedAudioPtsUs = -1L
+    private var encodedVideoSampleCount = 0L
+    private var firstEncodedVideoPtsUs: Long? = null
+    private var lastEncodedVideoPtsUs: Long? = null
+    private val encodedVideoIntervalsUs = java.util.ArrayDeque<Long>()
+    private var encodedDroppedIntervals = 0L
 
     @Synchronized
     @Throws(IOException::class)
@@ -411,6 +427,46 @@ class VideoRecorder(
             set(0, sample.bytes.size, monotonicPtsUs, sample.flags)
         }
         muxer!!.writeSampleData(sample.track, buffer, info)
+        if (sample.track == videoTrack) recordEncodedVideoSample(monotonicPtsUs)
+    }
+
+    @Synchronized
+    private fun recordEncodedVideoSample(presentationTimeUs: Long) {
+        val previous = lastEncodedVideoPtsUs
+        if (firstEncodedVideoPtsUs == null) firstEncodedVideoPtsUs = presentationTimeUs
+        if (previous != null && presentationTimeUs > previous) {
+            val interval = presentationTimeUs - previous
+            encodedVideoIntervalsUs.addLast(interval)
+            while (encodedVideoIntervalsUs.size > 3000) encodedVideoIntervalsUs.removeFirst()
+            val targetIntervalUs = 1_000_000.0 / fps.toDouble()
+            if (interval > targetIntervalUs * 1.5) encodedDroppedIntervals++
+        }
+        lastEncodedVideoPtsUs = presentationTimeUs
+        encodedVideoSampleCount++
+    }
+
+    @Synchronized
+    fun getEncodedVideoStats(): EncodedVideoStats {
+        val intervals = encodedVideoIntervalsUs.toList().sorted()
+        fun percentile(fraction: Double): Double? {
+            if (intervals.isEmpty()) return null
+            val index = ((intervals.size - 1) * fraction).toInt().coerceIn(0, intervals.lastIndex)
+            return intervals[index] / 1000.0
+        }
+        return EncodedVideoStats(
+            sampleCount = encodedVideoSampleCount,
+            firstPtsUs = firstEncodedVideoPtsUs,
+            lastPtsUs = lastEncodedVideoPtsUs,
+            effectiveFps = VideoControlPolicy.effectiveFps(
+                encodedVideoSampleCount,
+                firstEncodedVideoPtsUs,
+                lastEncodedVideoPtsUs
+            ),
+            p50FrameIntervalMs = percentile(0.50),
+            p95FrameIntervalMs = percentile(0.95),
+            droppedIntervals = encodedDroppedIntervals,
+            targetFps = fps
+        )
     }
 
     private fun joinDrainThread(thread: Thread, timeoutMs: Long) {
