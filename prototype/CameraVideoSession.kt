@@ -56,6 +56,7 @@ class CameraVideoSession(
     private var repeatingSequenceId = -1
     private var repeatingStarted = false
     private var stopCompletion: (() -> Unit)? = null
+    private var stopTimeoutRunnable: Runnable? = null
     private val closeCallbacks = mutableListOf<() -> Unit>()
     private var closeCompleted = false
     private var startRequested = false
@@ -293,6 +294,22 @@ class CameraVideoSession(
 
             isStopping = true
             stopCompletion = onStopped
+            stopTimeoutRunnable = Runnable {
+                if (stopCompletion != null) {
+                    dispatchError(
+                        listener,
+                        "Camera2 did not complete the repeating sequence in time; closing the session."
+                    )
+                    try {
+                        session.close()
+                    } catch (_: Exception) {
+                        if (captureSession === session) captureSession = null
+                        finishStopCallback()
+                        if (closeRequested) finishCloseCallbacks()
+                    }
+                }
+            }.also { cameraHandler.postDelayed(it, STOP_SEQUENCE_TIMEOUT_MS) }
+
             try {
                 session.stopRepeating()
                 if (repeatingSequenceId < 0) finishStopCallback()
@@ -313,6 +330,8 @@ class CameraVideoSession(
     }
 
     private fun finishStopCallback() {
+        stopTimeoutRunnable?.let(cameraHandler::removeCallbacks)
+        stopTimeoutRunnable = null
         val callback = stopCompletion ?: return
         stopCompletion = null
         callbackExecutor.execute(callback)
@@ -364,6 +383,10 @@ class CameraVideoSession(
         callbacks.forEach { callback ->
             callbackExecutor.execute(callback)
         }
+    }
+
+    private companion object {
+        const val STOP_SEQUENCE_TIMEOUT_MS = 3_000L
     }
 
     private fun dispatchError(
