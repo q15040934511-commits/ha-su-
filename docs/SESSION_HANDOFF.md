@@ -120,7 +120,7 @@ Purpose: validation workflow and accurate build notes.
 - It documents which patterns are adopted (single source-of-truth controls, repeating request update, exact fps policy, CameraX feature-combination query, muxed sample PTS) and which approaches are too loose (range upper>=target as fixed FPS).
 ## 12. Final CI and APK handoff (2026-12-20)
 
-- Latest repository branch HEAD after documentation: f107911214415c382044620a7df34b68192bbb03.
+- Latest repository branch HEAD: use the current feature branch head; this handoff intentionally does not hardcode a commit hash that may be superseded by documentation-only follow-up commits.
 - Kotlin/source validation run 50646250156: success. Steps compile sources, run JVM tests, run Android Lint and assemble debug APK all succeeded.
 - Final original Hassle Kam 6.2 APK run 50646931941: success. Download/verify exact Chinese base APK, compile helper DEX, patch original APK, write build notes and upload installable APK all succeeded.
 - Final Artifact ID: 17374312028.
