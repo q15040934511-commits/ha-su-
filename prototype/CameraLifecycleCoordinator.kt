@@ -73,6 +73,7 @@ class CameraLifecycleCoordinator(
     private var recordingController: VideoRecordingController? = null
     private var closeRequested = false
     private var closeCallbackSent = false
+    private var cameraCloseStarted = false
     private var disposed = false
     private var generation = 0
 
@@ -99,6 +100,7 @@ class CameraLifecycleCoordinator(
             photoFormat = format
             closeRequested = false
             closeCallbackSent = false
+            cameraCloseStarted = false
             val openGeneration = ++generation
             setState(State.OPENING)
 
@@ -144,18 +146,34 @@ class CameraLifecycleCoordinator(
                     override fun onClosed(device: CameraDevice) {
                         if (cameraDevice === device) cameraDevice = null
                         if (closeRequested) {
-                            finishClosedState()
+                            if (cameraCloseStarted && recordingController == null) {
+                                finishClosedState()
+                            } else if (recordingController == null) {
+                                finishCloseCamera()
+                            }
                         } else {
-                            characteristics = null
-                            photoSession = null
-                            photoPipeline = null
-                            recordingController = null
-                            setState(State.ERROR)
                             dispatchError(
                                 this@CameraLifecycleCoordinator.listener,
                                 "CameraDevice closed unexpectedly."
                             )
-                            finishClosedState()
+                            closeRequested = true
+                            setState(State.CLOSING)
+                            val controller = recordingController
+                            if (controller != null) {
+                                when (controller.state) {
+                                    VideoRecordingController.State.PREPARING,
+                                    VideoRecordingController.State.RECORDING,
+                                    VideoRecordingController.State.ERROR -> controller.cancel()
+                                    VideoRecordingController.State.STOPPING -> Unit
+                                    VideoRecordingController.State.IDLE -> {
+                                        try { controller.dispose() } catch (_: Exception) {}
+                                        recordingController = null
+                                        finishCloseCamera()
+                                    }
+                                }
+                            } else {
+                                finishCloseCamera()
+                            }
                         }
                     }
                 }, cameraHandler)
@@ -496,8 +514,12 @@ class CameraLifecycleCoordinator(
                     VideoRecordingController.State.PREPARING,
                     VideoRecordingController.State.RECORDING,
                     VideoRecordingController.State.ERROR -> controller.cancel()
-                    VideoRecordingController.State.STOPPING,
-                    VideoRecordingController.State.IDLE -> Unit
+                    VideoRecordingController.State.STOPPING -> Unit
+                    VideoRecordingController.State.IDLE -> {
+                        try { controller.dispose() } catch (_: Exception) {}
+                        recordingController = null
+                        finishCloseCamera()
+                    }
                 }
             } else {
                 finishCloseCamera()
@@ -506,21 +528,22 @@ class CameraLifecycleCoordinator(
     }
 
     private fun finishCloseCamera() {
-        if (recordingController != null) return
+        if (recordingController != null || cameraCloseStarted) return
         val device = cameraDevice
-        if (device == null) {
-            if (state == State.OPENING) return
-            finishClosedState()
-            return
-        }
+        if (device == null && state == State.OPENING) return
+        cameraCloseStarted = true
 
         closePhotoResources {
-            try {
-                device.close()
-            } catch (t: Throwable) {
-                dispatchError(listener, "Unable to close CameraDevice.", t)
-                if (cameraDevice === device) cameraDevice = null
+            if (device == null) {
                 finishClosedState()
+            } else {
+                try {
+                    device.close()
+                } catch (t: Throwable) {
+                    dispatchError(listener, "Unable to close CameraDevice.", t)
+                    if (cameraDevice === device) cameraDevice = null
+                    finishClosedState()
+                }
             }
         }
     }
@@ -531,6 +554,7 @@ class CameraLifecycleCoordinator(
         photoSession = null
         photoPipeline = null
         recordingController = null
+        cameraCloseStarted = false
         setState(State.CLOSED)
         if (!closeCallbackSent) {
             closeCallbackSent = true
