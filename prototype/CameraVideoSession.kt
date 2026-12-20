@@ -1,0 +1,278 @@
+package com.xpanmode.app.prototype
+
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureFailure
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
+import android.os.Handler
+import android.util.Range
+import android.view.Surface
+import java.util.concurrent.Executor
+
+/**
+ * Owns a Camera2 recording session with two outputs:
+ * 1) the app's preview Surface;
+ * 2) the MediaCodec encoder input Surface.
+ *
+ * It intentionally does not own or release either Surface, CameraDevice,
+ * MediaCodec, or MediaMuxer. The caller owns their lifetimes.
+ *
+ * First integration target is video-only 1080p30/60. JPEG/RAW ImageReader
+ * outputs are intentionally excluded from this session. The app should stop
+ * this session and restore its photo session after the recording is finalized.
+ */
+class CameraVideoSession(
+    private val cameraDevice: CameraDevice,
+    private val characteristics: CameraCharacteristics,
+    private val previewSurface: Surface,
+    private val encoderSurface: Surface,
+    private val fpsRange: Range<Int>?,
+    private val cameraHandler: Handler,
+    private val callbackExecutor: Executor,
+    private val physicalCameraId: String? = null,
+    private val targetFps: Int = fpsRange?.upper ?: 60
+) {
+    interface Listener {
+        fun onStarted()
+        fun onStats(stats: CameraPreviewFpsMonitor.Stats)
+        fun onError(message: String, cause: Throwable? = null)
+    }
+
+    private val cameraExecutor = Executor { command ->
+        cameraHandler.post(command)
+    }
+    private val fpsMonitor = CameraPreviewFpsMonitor(targetFps = targetFps)
+
+    @Volatile
+    private var captureSession: CameraCaptureSession? = null
+    private var listener: Listener? = null
+    private var repeatingSequenceId = -1
+    private var stopCompletion: (() -> Unit)? = null
+    private var startRequested = false
+    private var isStopping = false
+
+    fun start(listener: Listener) {
+        cameraHandler.post {
+            if (startRequested || captureSession != null) {
+                dispatchError(listener, "Recording camera session has already been started.")
+                return@post
+            }
+            startRequested = true
+            this.listener = listener
+            fpsMonitor.reset()
+
+            try {
+                require(previewSurface.isValid) { "Preview Surface is invalid." }
+                require(encoderSurface.isValid) { "Encoder Surface is invalid." }
+
+                val outputs = listOf(
+                    outputConfiguration(previewSurface),
+                    outputConfiguration(encoderSurface)
+                )
+                val config = SessionConfiguration(
+                    SessionConfiguration.SESSION_REGULAR,
+                    outputs,
+                    cameraExecutor,
+                    object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(session: CameraCaptureSession) {
+                            captureSession = session
+                            startRepeating(session)
+                        }
+
+                        override fun onConfigureFailed(session: CameraCaptureSession) {
+                            try { session.close() } catch (_: Exception) {}
+                            dispatchError(
+                                listener,
+                                "Camera2 could not configure Preview + Encoder outputs."
+                            )
+                        }
+
+                        override fun onClosed(session: CameraCaptureSession) {
+                            if (captureSession === session) captureSession = null
+                        }
+                    }
+                )
+
+                applySessionParameters(config)
+                cameraDevice.createCaptureSession(config)
+            } catch (t: Throwable) {
+                dispatchError(listener, "Unable to create recording camera session.", t)
+            }
+        }
+    }
+
+    private fun outputConfiguration(surface: Surface): OutputConfiguration {
+        return OutputConfiguration(surface).also { output ->
+            physicalCameraId?.let { id ->
+                output.setPhysicalCameraId(id)
+            }
+        }
+    }
+
+    private fun applySessionParameters(config: SessionConfiguration) {
+        val range = fpsRange ?: return
+        val builder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+        val applied = CameraFpsPolicy.applySessionFpsIfSupported(
+            characteristics,
+            builder,
+            range
+        )
+        if (applied) {
+            config.setSessionParameters(builder.build())
+        }
+    }
+
+    private fun startRepeating(session: CameraCaptureSession) {
+        try {
+            val builder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+            builder.addTarget(previewSurface)
+            builder.addTarget(encoderSurface)
+            builder.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+            builder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+            builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
+
+            fpsRange?.let {
+                builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it)
+            }
+
+            val afModes = characteristics.get(
+                CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES
+            ) ?: IntArray(0)
+            when {
+                afModes.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO) ->
+                    builder.set(
+                        CaptureRequest.CONTROL_AF_MODE,
+                        CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+                    )
+                afModes.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE) ->
+                    builder.set(
+                        CaptureRequest.CONTROL_AF_MODE,
+                        CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                    )
+                afModes.contains(CameraMetadata.CONTROL_AF_MODE_AUTO) ->
+                    builder.set(
+                        CaptureRequest.CONTROL_AF_MODE,
+                        CameraMetadata.CONTROL_AF_MODE_AUTO
+                    )
+            }
+
+            repeatingSequenceId = session.setRepeatingRequest(
+                builder.build(),
+                captureCallback,
+                cameraHandler
+            )
+            callbackExecutor.execute {
+                listener?.onStarted()
+            }
+        } catch (t: Throwable) {
+            dispatchError(listener, "Unable to start Camera2 recording preview.", t)
+            try { session.close() } catch (_: Exception) {}
+            captureSession = null
+        }
+    }
+
+    private val captureCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            result: TotalCaptureResult
+        ) {
+            fpsMonitor.onCaptureResult(result)?.let { stats ->
+                val target = listener ?: return
+                callbackExecutor.execute { target.onStats(stats) }
+            }
+        }
+
+        override fun onCaptureFailed(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            failure: CaptureFailure
+        ) {
+            val target = listener ?: return
+            dispatchError(
+                target,
+                "A camera frame failed while recording (reason=${failure.reason})."
+            )
+        }
+
+        override fun onCaptureSequenceCompleted(
+            session: CameraCaptureSession,
+            sequenceId: Int,
+            frameNumber: Long
+        ) {
+            if (sequenceId == repeatingSequenceId && isStopping) {
+                finishStopCallback()
+            }
+        }
+
+        override fun onCaptureSequenceAborted(
+            session: CameraCaptureSession,
+            sequenceId: Int
+        ) {
+            if (sequenceId == repeatingSequenceId && isStopping) {
+                finishStopCallback()
+            }
+        }
+    }
+
+    /**
+     * Stops scheduling more camera frames. The completion callback is invoked
+     * after Camera2 reports the repeating sequence completed or aborted.
+     *
+     * The caller should then call VideoRecorder.stop() to signal encoder EOS
+     * and drain the final encoded samples before releasing the session.
+     */
+    fun stopRepeating(onStopped: () -> Unit) {
+        cameraHandler.post {
+            val session = captureSession
+            if (session == null) {
+                callbackExecutor.execute(onStopped)
+                return@post
+            }
+            if (stopCompletion != null) {
+                dispatchError(listener, "A stop operation is already pending.")
+                return@post
+            }
+
+            isStopping = true
+            stopCompletion = onStopped
+            try {
+                session.stopRepeating()
+                if (repeatingSequenceId < 0) finishStopCallback()
+            } catch (t: Throwable) {
+                dispatchError(listener, "Unable to stop repeating camera requests.", t)
+                finishStopCallback()
+            }
+        }
+    }
+
+    private fun finishStopCallback() {
+        val callback = stopCompletion ?: return
+        stopCompletion = null
+        callbackExecutor.execute(callback)
+    }
+
+    fun close() {
+        cameraHandler.post {
+            val session = captureSession
+            captureSession = null
+            isStopping = true
+            try { session?.close() } catch (_: Exception) {}
+            finishStopCallback()
+        }
+    }
+
+    private fun dispatchError(
+        target: Listener?,
+        message: String,
+        cause: Throwable? = null
+    ) {
+        if (target == null) return
+        callbackExecutor.execute { target.onError(message, cause) }
+    }
+}
