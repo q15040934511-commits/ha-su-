@@ -35,7 +35,7 @@
 - 音频 PTS 以 48kHz PCM 帧数递增；首批 PCM 通过 AudioRecord.getTimestamp 获取对应时钟锚点，Camera2 通过 CaptureCallback.onCaptureStarted 获取首帧锚点。
 - Android 13 及以上：REALTIME 相机源的编码输出使用 SENSOR 时间基准并匹配 AudioTimestamp.TIMEBASE_BOOTTIME；UNKNOWN 源使用 MONOTONIC 时间基准并匹配 AudioTimestamp.TIMEBASE_MONOTONIC。
 - Android 10–12：MediaCodec 输出走默认 MONOTONIC 时间基准；REALTIME 相机回调锚点通过 BOOTTIME 与 MONOTONIC 的当前偏移换算到同一时钟。
-- 两条轨道以共同 origin 计算 PTS，并在 muxer 写入前分别保证轨道内时间戳严格递增。该设计尚未在 iQOO Z9 上测量真实音画偏差和长期漂移。
+- 两条轨道以共同 origin 计算 PTS，并在 muxer 写入前分别保证轨道内时间戳严格递增。该设计尚未在目标设备上测量真实音画偏差和长期漂移。
 
 ## Android 应用源码
 
@@ -53,25 +53,56 @@
 - CameraPreviewFpsMonitorTest.kt：3 项传感器时间戳统计测试。
 - AacTimestampPolicyTest.kt：5 项测试覆盖 PCM 时间换算、音频先启动、相机先启动、REALTIME 到 MONOTONIC 换算和非法输入。
 - CameraSessionStartGateTest.kt：新增 4 项测试，覆盖 start/close 顺序门控、重复关闭和关闭后拒绝启动。
-- 当前纯 JVM 测试共 16 项。
+- 当前纯 JVM 单元测试共 16 项。
 
-## 最新自动构建结果
+## 既有自动构建记录
 
 - GitHub Actions：`50616472774`
 - 应用源码提交：`87350d81279f8869bbbd8d0e507029c6e9ba25a2`
-- Kotlin 共享源码与 Android app 编译：成功。
-- 16 项 JVM 单元测试：成功（原有 12 项 + 新增生命周期门控 4 项）。
-- prototype-compile 与 app Android Lint：成功。
-- app:assembleDebug：成功，CI 已实际组装 Debug APK；工作流没有上传 APK Artifact。
-- 本轮修复录像启动/关闭竞态、异常清理丢失资源引用和视频方向提示。
-- [查看成功的完整 CI 运行](https://github.com/q15040934511-commits/ha-su-/actions/runs/50616472774)。
+- Kotlin 共享源码与 Android app 编译、16 项 JVM 单元测试、Lint、app:assembleDebug：成功。
+- [查看既有成功构建](https://github.com/q15040934511-commits/ha-su-/actions/runs/50616472774)。
 
-## 已知边界
+## 2026-12-20：原版 6.2 录像控制链复审与主题需求归档
 
-- AAC 与视频轨道已有源码时间线对齐策略，但没有 iQOO Z9 实测音画偏差，不能宣称已经证明无漂移。
-- 暂停/恢复、录像中拍照、码率档位与长时文件管理仍未完成。
-- 原生 Activity 已接入预览/拍照/录像路径，但 Camera2 真机行为与媒体播放须最后验收。
+### 用户真机反馈
+- “显影瞬间捕捉”成功，必须保留。
+- 录像期间变焦和曝光不可调节。
+- 视频达不到 60fps。
+- 录像期间闪光灯表现不稳定，需先定义 OFF / PHOTO AUTO / TORCH 三种语义并联动新 Session。
+
+### 原版源码已核对
+- 原版 CameraController.applyCommon(builder) 写入 AF/MF、手动 AE、快门、ISO、EV、WB、AF/AE meter regions、FLASH_MODE。
+- 原版 CameraController.applyZoom(builder) 写 CONTROL_ZOOM_RATIO 或 SCALER_CROP_REGION。
+- 原版 updatePreview() 在旧 CameraCaptureSession 不存在时直接返回；录像切换后旧 Session 已关闭。
+- 原版 setZoom、setEv、setParams、focusAt、applyFlashMode 都在相机 Handler 上更新原控制器状态并尝试更新旧 Session。
+- 原版 flashMode：0=关闭；1=照片闪光脉冲（由 flashPulse 控制）；2=持续 Torch。新录像 Session 不迁移这些值。
+
+### 新录像代码已核对
+- VideoPatchApplication.beginRecording() 关闭照片 Session，然后新建 VideoRecordingController。
+- CameraVideoSession.startRepeating() 创建 TEMPLATE_RECORD request，目标为预览和编码器 Surface。
+- 新 request 默认 AE ON、AWB AUTO、continuous AF、FPS 和 EIS，没有读取原版 controls、zoom 或 flash mode。
+- chooseProfile() 可接受 upper=60 的非固定 range，可能把 30–60 显示为 60。
+- CameraPreviewFpsMonitor 测的是 Camera2 SENSOR_TIMESTAMP，不是 MP4 编码样本。
+- MediaFormat.KEY_FRAME_RATE 是编码目标，不是实际文件帧率证明。
+- CameraFpsPolicy.kt 已存在，但当前录像 profile 选择没有真正使用它，形成“策略代码存在但运行路径未连接”。
+
+### 本轮代码状态
+- 本轮新增并提交四份文档：PROJECT_MASTER_BRIEF、VIDEO_RECORDING_CONTROL_AUDIT、THEME_AND_GLASS_DESIGN_SPEC、THREE_PASS_CROSS_REVIEW。
+- 本轮没有修改 Camera2 / Kotlin / Smali 运行代码。
+- 本轮尚未触发新的 APK build；目前的构建基线仍是用户已安装测试的旧 APK。
+- 本轮没有对用户手机执行任何远程/自动化测试。
+- 三轮审核是三个独立的内部审查视角；当前工具没有真实子代理启动能力，未假称已启动三个独立子人。
+
+### 必须执行的下一步
+1. 在原 CameraController.updatePreview() 的旧 Session 空值返回之前插入一个无副作用 hook，通知 VideoPatchApplication 当前原控制状态已变更。
+2. 将原控制器作为对象传给 VideoRecordingController / CameraVideoSession；在同一 Camera Handler 上对新 TEMPLATE_RECORD builder 安全复用原 applyCommon() 和 applyZoom()。
+3. 录像 request 中把 PHOTO AUTO/flashPulse 与 Torch 明确分离：mode 0/1 -> OFF；mode 2 -> TORCH（仅设备支持时）。
+4. 录像中 controls 改变时仅重新提交当前 repeating request，不重建 Session，不释放 Encoder Surface。
+5. normal recording 的帧率只接受 exact [target,target] 范围；同时检查 SurfaceTexture 预览输出和 MediaCodec 编码输出最短帧间隔；不要用 high-speed fallback 冒充普通 60fps。
+6. 在 VideoRecorder 中统计编码视频样本数量、首末 PTS 和间隔分位数；不能用 CameraPreviewFpsMonitor 代替 MP4 fps。
+7. 增加 JVM tests：FlashMode mapping、FPS exact-range、双输出帧时长、录像请求状态映射、更新请求和 stop/close 的并发门控。
+8. 先 GitHub Actions 编译/签名验证，通过后才给用户新 APK；再让用户真机测试 zoom/EV/focus/MF/WB/flash/Torch/60fps/EIS。
+9. 视频控制稳定后再开始 UI 背景捕获原型和四主题的 View-based 实现。
 
 ## 最终设备验收
-
-所有源码和 Android 应用接入完成后，再集中检查 iQOO Z9 的预览、照片/DNG、1080p60 H.264 + AAC、音画同步、模式切换和异常恢复。不把重复长时间帧率跑分作为本阶段开发前置条件。
+源码、JVM tests、Android Lint、APK build 和真机验收分别报告。任何未在目标设备实测的音画偏差、60fps、闪光灯状态、EIS/OIS 和玻璃动态效果都要写明“未验证”。

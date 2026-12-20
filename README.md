@@ -1,53 +1,61 @@
 # Hassle Kam Camera
 
-这是一个原生 Android Camera2 相机应用源码工程。应用使用 Kotlin 和 Android SDK，核心能力包括照片/录像模式管理、JPEG/RAW-DNG 照片、H.264 + AAC 视频录制。
+这是一个基于原版 Hassle Kam 6.2 中文 APK 的相机工程与扩展实验仓库。当前录像扩展通过 Kotlin/Camera2 模块和少量 Smali 钩子接入原版应用，尽量保留原版 CameraLayout、CameraController、拍照流程和资源。
 
-## 当前应用结构
+## 当前应用与工程结构
 
-- app/：真正的 Android Application 模块，含 Manifest、权限声明、原生 Activity、TextureView 预览与拍照/录像入口。
-- prototype/：Camera2 生命周期、照片质量、JPEG/DNG 媒体库发布、AAC/H.264 编码和 MP4 封装的共享 Kotlin 实现。
-- prototype-compile/：独立原型编译与 JVM 单元测试模块，方便在应用接入前先验证核心代码。
-- docs/CODE_AUDIT.md：前几阶段的代码冲突、修复记录与当前边界。
+- 原版应用：Hassle Kam 6.2 中文版，采用自定义 Android ViewGroup + TextureView 相机界面。
+- `video-patch/`：将新功能接入原版 APK 的运行时桥接层；通过验证过的字段反射读取原版相机对象，构建扩展入口。
+- `prototype/`：Camera2 Session、H.264/AAC 编码、MP4 mux、照片质量策略、帧率策略和生命周期实现。
+- `prototype-compile/`：独立 Kotlin 编译和 JVM 单元测试模块。
+- `app/`：单独的最小 Android App 验证工程；它不是原版 Hassle Kam 完整 UI 的替代。
+- `docs/`：需求、源码审计、录像控制矩阵、主题设计和跨对话交接文档。
 
-## 核心能力
+## 最重要的项目文档
 
-- 原生 Android 相机预览，选择 Camera2 公开的后置镜头并可切换镜头。
-- JPEG 和 RAW_SENSOR/DNG 格式选择；在镜头支持时选择最大公开输出尺寸，JPEG quality 设为 100。
-- 照片方向元数据、异步写文件、ImageReader/Image 生命周期管理。
-- 1080p60 H.264 + 48kHz AAC-LC 录像源码，两个编码轨道写入同一个 MP4 muxer。
-- 麦克风运行时权限检查；用户拒绝麦克风权限时不启动录像。
-- 照片/录像 Session 切换、后台关闭与恢复、错误清理和临时文件所有权保护。
-- JPEG/DNG 照片发布到系统 Pictures/Hassle Kam 相册；MP4 发布到 Movies/Hassle Kam。
+1. [完整项目目标与原始需求](docs/PROJECT_MASTER_BRIEF.md)
+2. [录像控制链审计与功能联动矩阵](docs/VIDEO_RECORDING_CONTROL_AUDIT.md)
+3. [毛玻璃主题与 UI 设计规范](docs/THEME_AND_GLASS_DESIGN_SPEC.md)
+4. [三轮交叉审查记录](docs/THREE_PASS_CROSS_REVIEW.md)
+5. [新对话接手说明](docs/SESSION_HANDOFF.md)
+6. [代码冲突审计](docs/CODE_AUDIT.md)
+7. [技术检查记录](RESEARCH_LOG.md)
+8. [升级路线](docs/UPGRADE_ROADMAP.md)
 
-## AAC 与音画时间线
+## 当前 P0：录像控制链
 
-AAC PTS 由 48kHz PCM 帧数生成；首批 PCM 和 Camera2 第一帧分别采集真实时钟锚点，再映射到同一个 MP4 时间原点。REALTIME 相机源匹配 BOOTTIME；UNKNOWN 相机源匹配 MONOTONIC。Android 13 及以上根据相机时间戳源选择 SENSOR 或 MONOTONIC 输出基准；Android 10–12 对 REALTIME 相机时间戳执行 BOOTTIME 到 MONOTONIC 的偏移换算。麦克风在 Camera2 repeating request 前启动，停止时先结束 AAC 输入，再结束视频编码并封装 MP4。
+用户已在手机上实测最新录像测试包，并反馈：录像时变焦和曝光不能调节、录像帧率达不到 60fps，闪光灯在录像时表现不稳定。用户确认“显影瞬间捕捉”成功，必须保留。
 
-这是源码层的时钟对齐实现，不等同于已经在 iQOO Z9 上实测通过音画同步。设备输入延迟、编码器时间戳行为和长时间时钟漂移仍需要最终设备验收。
+代码审计已经确认原版 CameraController 的 zoom、EV、CamParams（手动对焦/快门/ISO/WB）、AF/AE 测光区域和 Flash 状态仍经原版 `updatePreview()` 发送到照片 Session；录像开始后该 Session 被关闭。新建的 `CameraVideoSession` 又没有复制原控制状态，因此用户界面仍可操作，但正在录制的 request 没有收到变化。
 
-## 自动构建
+下一步是统一相机控制状态或安全桥接原控制器的 `applyCommon()` / `applyZoom()`，并通过原控制器 `updatePreview()` 钩子通知录像 Session。闪光灯必须把照片单次闪光与录像 Torch 分离。60fps 必须同时通过 Camera2 多输出流能力、严格固定 FPS 范围、实际传感器时间戳和 MP4 编码样本测量。
 
-GitHub Actions 当前执行：
+**本轮仅完成文档审计和交接写入，尚未提交录像源代码修复，也尚未触发新 APK 构建。**
 
-gradle :prototype-compile:compileDebugKotlin :app:compileDebugKotlin --no-daemon
+## 既有音频/视频管线
 
-gradle :prototype-compile:testDebugUnitTest --no-daemon
+- H.264 Surface 输入编码和 AAC-LC 音频编码共用一个 MediaMuxer。
+- AAC 使用 48kHz PCM 时间换算；音频和 Camera2 首帧分别取得时钟锚点。
+- Camera2 时间戳源按 REALTIME / MONOTONIC / SENSOR 路径处理。
+- 正常停止、错误和取消流程有资源所有权与清理逻辑。
+- 以上是源码实现与既有构建/单元测试覆盖，不等于目标手机音画同步、60fps、闪光灯与控制联动已通过真机验收。
 
-gradle :prototype-compile:lintDebug :app:lintDebug --no-daemon
+## 第二任务：毛玻璃主题
 
-gradle :app:assembleDebug --no-daemon
+主题目标是三种已有主题（黑色繁复、白色繁复、极简黑色）以及一个新增无框主题。所有原按钮位置、图标和功能必须保留；主题切换入口应放入设置；设置面板不再使用橙色主强调色。毛玻璃必须优先采用用户自己的 Adaptive-Frosted-Glass 研究仓库方法，先验证 TextureView 背景输入，再设计漫射、色调、环境适应、稳定微纹理、边缘处理和可中断弹性动画。
 
-最后一项会在 CI 环境构建 Debug APK 用于验证应用工程可以打包；工作流目前不上传 APK Artifact，也不生成 Release。
+## 自动构建与验收边界
 
-## 当前测试边界
+原版 APK 补丁由 `.github/workflows/build-hasslekam-62-video.yml` 构建。独立 app 工程 CI 可编译 Kotlin、运行 JVM tests、执行 Android Lint 并组装 Debug APK；这些构建不能验证真实 Camera2 HAL、相机编码器的实际 FPS、EIS/Torch 物理行为、音画延迟和目标 UI 的玻璃表现。
 
-- 12 项 JVM 单元测试覆盖照片方向、预览时间戳统计、AAC PCM 时间戳换算、轨道共同原点和 REALTIME/ MONOTONIC 时钟转换。
-- CI 可以验证 Kotlin 编译、Lint 和 Debug APK 组装。
-- CI 不会验证手机摄像头真实画面、真实录音效果、MP4 播放兼容性或实际音画偏差。
-- 目标设备验收统一放在源码阶段完成之后；不把 30 秒、2 分钟或 10 分钟帧率跑分作为当前代码开发的前置条件。
+任何结论必须注明证据等级：源码已核对、已修改、CI 已通过、目标设备已验证。不得把一类证据冒充另一类。
 
 ## 开发记录
 
+- [录像控制审计](docs/VIDEO_RECORDING_CONTROL_AUDIT.md)
+- [主题与玻璃设计规范](docs/THEME_AND_GLASS_DESIGN_SPEC.md)
+- [三轮交叉审查](docs/THREE_PASS_CROSS_REVIEW.md)
+- [跨对话交接](docs/SESSION_HANDOFF.md)
 - [代码冲突审计](docs/CODE_AUDIT.md)
 - [技术检查记录](RESEARCH_LOG.md)
-- [相机升级路线](docs/UPGRADE_ROADMAP.md)
+- [升级路线](docs/UPGRADE_ROADMAP.md)
