@@ -1,5 +1,6 @@
 package com.xpanmode.app.prototype
 
+import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -18,6 +19,7 @@ import java.io.IOException
  * zero; AAC PTS is derived from the number of PCM frames captured.
  */
 class VideoRecorder(
+    private val context: Context,
     private val outputFile: File,
     private val width: Int,
     private val height: Int,
@@ -106,7 +108,7 @@ class VideoRecorder(
                 )
 
             createdVideoCodec = MediaCodec.createByCodecName(codecName)
-            createdAudioCapture = AacAudioCapture()
+            createdAudioCapture = AacAudioCapture(context)
             createdVideoCodec.configure(
                 format,
                 null,
