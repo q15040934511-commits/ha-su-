@@ -162,8 +162,14 @@ class CameraVideoSession(
             builder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
             builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
 
-            fpsRange?.let {
-                builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it)
+            fpsRange?.let { range ->
+                val advertised = characteristics.get(
+                    CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES
+                )?.contains(range) == true
+                require(advertised) {
+                    "Requested AE FPS range $range is not advertised by this camera."
+                }
+                builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
             }
 
             val afModes = characteristics.get(
