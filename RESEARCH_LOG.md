@@ -32,7 +32,10 @@
 - VideoRecordingController.kt：集中管理 AAC/H.264 启停和资源释放；麦克风权限拒绝时不启动录像。
 - 正常停止顺序：Camera2 停止新帧 -> AudioRecord 停止并提交 AAC EOS -> H.264 EOS -> drain 两轨 -> MP4 封装 -> Camera2 Session 关闭 -> 释放编码器 Surface/codec。
 - 失败/取消顺序：先让 Camera2 Session 释放编码器 Surface，再 abort 编码器并删除本次生成的临时 MP4。
-- 音频时间戳以 48kHz PCM 帧数换算，视频输出 PTS 以首个编码视频帧归零；源码实现了共同零起点时间线，但真实偏移和漂移仍待设备验收。
+- 音频 PTS 以 48kHz PCM 帧数递增；首批 PCM 通过 AudioRecord.getTimestamp 获取对应时钟锚点，Camera2 通过 CaptureCallback.onCaptureStarted 获取首帧锚点。
+- Android 13 及以上：REALTIME 相机源的编码输出使用 SENSOR 时间基准并匹配 AudioTimestamp.TIMEBASE_BOOTTIME；UNKNOWN 源使用 MONOTONIC 时间基准并匹配 AudioTimestamp.TIMEBASE_MONOTONIC。
+- Android 10–12：MediaCodec 输出走默认 MONOTONIC 时间基准；REALTIME 相机回调锚点通过 BOOTTIME 与 MONOTONIC 的当前偏移换算到同一时钟。
+- 两条轨道以共同 origin 计算 PTS，并在 muxer 写入前分别保证轨道内时间戳严格递增。该设计尚未在 iQOO Z9 上测量真实音画偏差和长期漂移。
 
 ## Android 应用源码
 
@@ -48,8 +51,8 @@
 
 - CameraPhotoQualityPolicyTest.kt：4 项方向计算与非法输入测试。
 - CameraPreviewFpsMonitorTest.kt：3 项传感器时间戳统计测试。
-- AacTimestampPolicyTest.kt：2 项 AAC PCM 时间戳换算测试。
-- 当前纯 JVM 测试共 9 项。
+- AacTimestampPolicyTest.kt：5 项测试覆盖 PCM 时间换算、音频先启动、相机先启动、REALTIME 到 MONOTONIC 换算和非法输入。
+- 当前纯 JVM 测试共 12 项。
 
 ## 最新自动构建结果
 
