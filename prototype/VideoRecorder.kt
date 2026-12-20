@@ -112,10 +112,12 @@ class VideoRecorder(
         val encoder = codec ?: return
         val info = MediaCodec.BufferInfo()
         var eos = false
+        var eosSignaled = false
         try {
             while (!eos) {
-                if (stopRequested.get()) {
-                    try { encoder.signalEndOfInputStream() } catch (_: Exception) {}
+                if (stopRequested.get() && !eosSignaled) {
+                    encoder.signalEndOfInputStream()
+                    eosSignaled = true
                 }
 
                 val index = encoder.dequeueOutputBuffer(info, 10_000L)
