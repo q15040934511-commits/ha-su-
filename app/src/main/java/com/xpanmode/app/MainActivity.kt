@@ -20,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.xpanmode.app.prototype.CameraLifecycleCoordinator
 import com.xpanmode.app.prototype.CameraPhotoQualityPolicy
+import com.xpanmode.app.prototype.PhotoMediaStorePublisher
 import com.xpanmode.app.prototype.VideoMediaStorePublisher
 import java.io.File
 import java.text.SimpleDateFormat
@@ -93,7 +94,17 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             file: File,
             profile: CameraPhotoQualityPolicy.Profile
         ) {
-            statusText.text = "照片已保存：${file.name}"
+            try {
+                val uri = PhotoMediaStorePublisher.publish(
+                    this@MainActivity,
+                    file,
+                    file.name
+                )
+                file.delete()
+                statusText.text = "照片已保存到 Pictures/Hassle Kam：${uri.lastPathSegment}"
+            } catch (t: Throwable) {
+                statusText.text = "照片已拍摄，但媒体库发布失败：${file.absolutePath}"
+            }
         }
 
         override fun onRecordingStateChanged(
