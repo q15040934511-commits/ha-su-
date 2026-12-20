@@ -229,7 +229,7 @@ class CameraLifecycleCoordinator(
     fun onHostStopped() {
         cameraHandler.post {
             hostResumePending = false
-            close()
+            closeOnCameraThread()
         }
     }
 
@@ -429,33 +429,35 @@ class CameraLifecycleCoordinator(
      * a recording still preparing is cancelled and its temporary file removed.
      */
     fun close() {
-        cameraHandler.post {
-            if (state == State.CLOSED && cameraDevice == null) {
-                finishClosedState()
-                return@post
-            }
-            val openingWithoutDevice = state == State.OPENING && cameraDevice == null
-            closeRequested = true
-            setState(State.CLOSING)
+        cameraHandler.post { closeOnCameraThread() }
+    }
 
-            val controller = recordingController
-            if (controller != null) {
-                when (controller.state) {
-                    VideoRecordingController.State.PREPARING,
-                    VideoRecordingController.State.ERROR -> controller.cancel()
-                    VideoRecordingController.State.RECORDING -> controller.stop()
-                    VideoRecordingController.State.STOPPING -> Unit
-                    VideoRecordingController.State.IDLE -> {
-                        try { controller.dispose() } catch (_: Exception) {}
-                        recordingController = null
-                        finishCloseCamera()
-                    }
-                }
-                return@post
-            }
-            if (openingWithoutDevice) return@post
-            finishCloseCamera()
+    private fun closeOnCameraThread() {
+        if (state == State.CLOSED && cameraDevice == null) {
+            finishClosedState()
+            return
         }
+        val openingWithoutDevice = state == State.OPENING && cameraDevice == null
+        closeRequested = true
+        setState(State.CLOSING)
+
+        val controller = recordingController
+        if (controller != null) {
+            when (controller.state) {
+                VideoRecordingController.State.PREPARING,
+                VideoRecordingController.State.ERROR -> controller.cancel()
+                VideoRecordingController.State.RECORDING -> controller.stop()
+                VideoRecordingController.State.STOPPING -> Unit
+                VideoRecordingController.State.IDLE -> {
+                    try { controller.dispose() } catch (_: Exception) {}
+                    recordingController = null
+                    finishCloseCamera()
+                }
+            }
+            return
+        }
+        if (openingWithoutDevice) return
+        finishCloseCamera()
     }
 
     /** Call after close() has completed and the coordinator will never reopen. */
