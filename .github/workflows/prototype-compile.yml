@@ -1,4 +1,4 @@
-name: Kotlin Prototype Compile Check
+name: Android Camera Source Build
 
 on:
   push:
@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   compile-prototypes:
-    name: Compile Android Kotlin prototypes (no APK)
+    name: Build Android camera app and shared sources
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -62,5 +62,5 @@ jobs:
       - name: Run Android Lint
         run: gradle :prototype-compile:lintDebug :app:lintDebug --no-daemon
 
-      - name: Assemble Android application source
+      - name: Assemble Debug APK (CI validation)
         run: gradle :app:assembleDebug --no-daemon
