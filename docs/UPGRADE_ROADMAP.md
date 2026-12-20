@@ -7,6 +7,9 @@
 - [x] 照片预览与录像 Session 分离。
 - [x] MediaCodec EOS 排空超时保护。
 - [x] Session 关闭顺序与 Surface 生命周期修正。
+- [x] 照片与录像 Session 关闭回调幂等化，并支持多个关闭请求。
+- [x] 录像 Session 非预期关闭时向控制器报告错误。
+- [ ] 将 CameraDevice disconnected/error/closed 事件接入统一生命周期控制器。
 - [x] Kotlin 编译与 Android Lint 纳入 CI。
 - [ ] 为 Session 状态机补充单元测试。
 - [ ] 覆盖相机断开、后台切换、线程中断、编码器失败等异常路径。
