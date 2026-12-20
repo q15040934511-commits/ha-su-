@@ -30,7 +30,8 @@ internal class AacAudioCapture(
     val sampleRate: Int = DEFAULT_SAMPLE_RATE,
     val channelCount: Int = 1,
     val bitRate: Int = DEFAULT_BIT_RATE,
-    private val cameraTimestampSource: Int = CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN
+    private val cameraTimestampSource: Int = CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN,
+    private val useSensorTimestampBase: Boolean
 ) {
     val encoder: MediaCodec
 
@@ -287,6 +288,7 @@ internal class AacAudioCapture(
     private fun estimateFirstCapturedFrameTimestampNs(framesRead: Long): Long {
         val audioTimestamp = AudioTimestamp()
         val timeBase = if (
+            useSensorTimestampBase &&
             cameraTimestampSource == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
         ) {
             AudioTimestamp.TIMEBASE_BOOTTIME
@@ -309,6 +311,7 @@ internal class AacAudioCapture(
         // Fallback for devices that do not return an AudioTimestamp yet.
         // Keep the fallback in the camera sensor's expected clock domain.
         val nowNs = if (
+            useSensorTimestampBase &&
             cameraTimestampSource == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
         ) {
             SystemClock.elapsedRealtimeNanos()
