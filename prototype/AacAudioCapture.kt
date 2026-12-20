@@ -182,7 +182,23 @@ internal class AacAudioCapture(
                 )
 
                 if (bytesRead < 0) {
-                    if (stopRequested.get()) break
+                    if (stopRequested.get()) {
+                        encoder.queueInputBuffer(
+                            inputIndex,
+                            0,
+                            0,
+                            framesToPresentationTimeUs(capturedFrames),
+                            MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                        )
+                        return
+                    }
+                    encoder.queueInputBuffer(
+                        inputIndex,
+                        0,
+                        0,
+                        framesToPresentationTimeUs(capturedFrames),
+                        0
+                    )
                     throw IOException("AudioRecord.read failed with code $bytesRead.")
                 }
 
@@ -248,10 +264,15 @@ internal class AacAudioCapture(
     @Synchronized
     fun release() {
         stopRequested.set(true)
-        if (inputThread?.isAlive == true) {
+        val thread = inputThread
+        if (thread?.isAlive == true) {
             try { audioRecord.stop() } catch (_: Exception) {}
-            try { inputThread?.join(INPUT_STOP_FALLBACK_MS) } catch (_: InterruptedException) {
+            try { thread.join(INPUT_RELEASE_TIMEOUT_MS) } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
+                throw IllegalStateException("Interrupted while releasing microphone capture.")
+            }
+            check(!thread.isAlive) {
+                "Refusing to release AAC resources while microphone input is still active."
             }
         }
         inputThread = null
@@ -268,6 +289,7 @@ internal class AacAudioCapture(
         private const val INPUT_DEQUEUE_TIMEOUT_US = 10_000L
         private const val INPUT_STOP_TIMEOUT_MS = 2_000L
         private const val INPUT_STOP_FALLBACK_MS = 1_000L
+        private const val INPUT_RELEASE_TIMEOUT_MS = 5_000L
         private const val EOS_QUEUE_TIMEOUT_NS = 5_000_000_000L
     }
 }
