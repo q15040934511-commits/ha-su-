@@ -18,7 +18,7 @@
 - [x] stopRepeating 超时回退，避免无限等待。
 - [x] Camera/麦克风运行时权限检查。
 - [x] 原子占位临时文件，仅清理本次资源。
-- [x] 增加 9 项 JVM 单元测试。
+- [x] 增加 12 项 JVM 单元测试，覆盖共同音画时间原点和时钟转换。
 - [ ] 最终设备验收后台恢复、镜头切换、重复关闭与异常退出。
 
 ## 阶段二：60 FPS 预览源码
@@ -45,7 +45,10 @@
 - [x] H.264 Surface 输入编码。
 - [x] AAC-LC 麦克风 PCM 输入。
 - [x] H.264 和 AAC 共用一个 MediaMuxer。
-- [x] 按 PCM 帧数换算 AAC 时间戳；视频首帧 PTS 归零。
+- [x] 按 PCM 帧数生成 AAC PTS，并采集 AudioRecord 首批 PCM 时钟锚点。
+- [x] 采集 Camera2 首帧时间戳，并按 SENSOR_INFO_TIMESTAMP_SOURCE 匹配 BOOTTIME / MONOTONIC 时钟。
+- [x] Android 13+ 配置 SENSOR 或 MONOTONIC 输出时间基准；Android 10–12 对 REALTIME 相机时间戳做 MONOTONIC 偏移换算。
+- [x] 音频和视频按共同时间原点生成 MP4 PTS，写入时保持轨道内单调递增。
 - [x] 两轨格式均就绪后启动 muxer，停止时完整排空 EOS。
 - [x] 录像停止、错误和取消时处理 Surface、codec 与临时文件。
 - [ ] 目标设备验证音画同步偏移与长时间漂移。
