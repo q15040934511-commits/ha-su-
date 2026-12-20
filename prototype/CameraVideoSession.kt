@@ -36,7 +36,8 @@ class CameraVideoSession(
     private val callbackExecutor: Executor,
     private val physicalCameraId: String? = null,
     private val targetFps: Int = fpsRange?.upper ?: 60,
-    private val onBeforeRepeating: (() -> Unit)? = null
+    private val onBeforeRepeating: (() -> Unit)? = null,
+    private val onFirstFrameTimestampNs: ((Long) -> Unit)? = null
 ) {
     interface Listener {
         fun onStarted()
@@ -55,6 +56,7 @@ class CameraVideoSession(
     private var listener: Listener? = null
     private var repeatingSequenceId = -1
     private var repeatingStarted = false
+    private var firstFrameTimestampReported = false
     private var stopCompletion: (() -> Unit)? = null
     private var stopTimeoutRunnable: Runnable? = null
     private val closeCallbacks = mutableListOf<() -> Unit>()
@@ -226,6 +228,18 @@ class CameraVideoSession(
     }
 
     private val captureCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureStarted(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            timestamp: Long,
+            frameNumber: Long
+        ) {
+            if (!firstFrameTimestampReported) {
+                firstFrameTimestampReported = true
+                onFirstFrameTimestampNs?.invoke(timestamp)
+            }
+        }
+
         override fun onCaptureCompleted(
             session: CameraCaptureSession,
             request: CaptureRequest,
