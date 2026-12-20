@@ -153,6 +153,10 @@ class CameraLifecycleCoordinator(
                     }
 
                     override fun onDisconnected(device: CameraDevice) {
+                        if (openGeneration != generation) {
+                            device.close()
+                            return
+                        }
                         handleCameraFailure(
                             "Camera2 disconnected the camera device.",
                             null,
@@ -161,6 +165,10 @@ class CameraLifecycleCoordinator(
                     }
 
                     override fun onError(device: CameraDevice, error: Int) {
+                        if (openGeneration != generation) {
+                            device.close()
+                            return
+                        }
                         handleCameraFailure(
                             "Camera2 reported a device error (code=$error).",
                             null,
@@ -169,6 +177,7 @@ class CameraLifecycleCoordinator(
                     }
 
                     override fun onClosed(device: CameraDevice) {
+                        if (openGeneration != generation) return
                         if (cameraDevice === device) cameraDevice = null
                         if (closeRequested) {
                             if (cameraCloseStarted && recordingController == null) {
