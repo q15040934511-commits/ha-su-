@@ -1,0 +1,249 @@
+package com.xpanmode.app.prototype
+
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.os.Handler
+import android.util.Range
+import android.view.Surface
+import java.io.File
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+
+/**
+ * Coordinates the first end-to-end silent-video path:
+ *
+ * VideoRecorder.prepare() -> CameraVideoSession.start()
+ * CameraVideoSession.stopRepeating() -> VideoRecorder.stop() -> MP4 file
+ *
+ * The caller must close the ordinary photo CameraCaptureSession before
+ * starting this controller, then recreate the photo session after onSaved.
+ * Audio, MediaStore publication, pause/resume and in-recording still capture
+ * are intentionally left for later stages.
+ */
+class VideoRecordingController(
+    private val cameraDevice: CameraDevice,
+    private val characteristics: CameraCharacteristics,
+    private val previewSurface: Surface,
+    private val cameraHandler: Handler,
+    private val callbackExecutor: Executor,
+    private val fpsRange: Range<Int>?,
+    private val width: Int,
+    private val height: Int,
+    private val fps: Int,
+    private val bitRate: Int,
+    private val orientationHint: Int = 0,
+    private val physicalCameraId: String? = null
+) {
+    enum class State {
+        IDLE,
+        PREPARING,
+        RECORDING,
+        STOPPING,
+        ERROR
+    }
+
+    interface Listener {
+        fun onStateChanged(state: State)
+        fun onStats(stats: CameraPreviewFpsMonitor.Stats)
+        fun onSaved(file: File)
+        fun onError(message: String, cause: Throwable? = null)
+    }
+
+    private val lock = Any()
+    private val worker = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    var state: State = State.IDLE
+        private set
+
+    private var listener: Listener? = null
+    private var recorder: VideoRecorder? = null
+    private var cameraSession: CameraVideoSession? = null
+    private var outputFile: File? = null
+    private var cleanupStarted = false
+    private var disposed = false
+
+    /**
+     * Returns false when another recording operation is already active.
+     * The output file is a private temporary file; publish it to MediaStore
+     * only after onSaved() confirms that muxing completed successfully.
+     */
+    fun start(file: File, listener: Listener): Boolean {
+        synchronized(lock) {
+            if (disposed || state != State.IDLE) return false
+            state = State.PREPARING
+            this.listener = listener
+            outputFile = file
+            cleanupStarted = false
+        }
+        notifyState(State.PREPARING)
+
+        worker.execute {
+            try {
+                val videoRecorder = VideoRecorder(
+                    outputFile = file,
+                    width = width,
+                    height = height,
+                    fps = fps,
+                    bitRate = bitRate,
+                    orientationHint = orientationHint
+                )
+                val encoderSurface = videoRecorder.prepare()
+                videoRecorder.start()
+
+                val videoSession = CameraVideoSession(
+                    cameraDevice = cameraDevice,
+                    characteristics = characteristics,
+                    previewSurface = previewSurface,
+                    encoderSurface = encoderSurface,
+                    fpsRange = fpsRange,
+                    cameraHandler = cameraHandler,
+                    callbackExecutor = callbackExecutor,
+                    physicalCameraId = physicalCameraId,
+                    targetFps = fps
+                )
+
+                synchronized(lock) {
+                    if (state != State.PREPARING || disposed) {
+                        videoRecorder.abort()
+                        videoSession.close()
+                        return@execute
+                    }
+                    recorder = videoRecorder
+                    cameraSession = videoSession
+                }
+
+                videoSession.start(object : CameraVideoSession.Listener {
+                    override fun onStarted() {
+                        val changed = synchronized(lock) {
+                            if (state != State.PREPARING) false
+                            else {
+                                state = State.RECORDING
+                                true
+                            }
+                        }
+                        if (changed) notifyState(State.RECORDING)
+                    }
+
+                    override fun onStats(stats: CameraPreviewFpsMonitor.Stats) {
+                        val target = synchronized(lock) {
+                            if (state == State.RECORDING) listener else null
+                        } ?: return
+                        callbackExecutor.execute { target.onStats(stats) }
+                    }
+
+                    override fun onError(message: String, cause: Throwable?) {
+                        fail(message, cause)
+                    }
+                })
+            } catch (t: Throwable) {
+                fail("Unable to start video recording.", t)
+            }
+        }
+        return true
+    }
+
+    /**
+     * Stops the Camera2 repeating sequence first, then signals encoder EOS,
+     * drains the remaining encoded samples, finalizes MP4 and returns the file.
+     */
+    fun stop(): Boolean {
+        val session: CameraVideoSession
+        val activeRecorder: VideoRecorder
+        synchronized(lock) {
+            if (state != State.RECORDING) return false
+            session = cameraSession ?: return false
+            activeRecorder = recorder ?: return false
+            state = State.STOPPING
+        }
+        notifyState(State.STOPPING)
+
+        session.stopRepeating {
+            worker.execute {
+                try {
+                    val saved = activeRecorder.stop()
+                    session.close()
+
+                    synchronized(lock) {
+                        recorder = null
+                        cameraSession = null
+                        outputFile = null
+                        state = State.IDLE
+                        cleanupStarted = false
+                    }
+                    notifyState(State.IDLE)
+                    val target = listener
+                    if (target != null) {
+                        callbackExecutor.execute { target.onSaved(saved) }
+                    }
+                } catch (t: Throwable) {
+                    fail("Unable to finalize the MP4 recording.", t)
+                }
+            }
+        }
+        return true
+    }
+
+    /**
+     * Call only after a successful stop or after error cleanup has completed.
+     * This shuts down the private worker used for codec and muxer operations.
+     */
+    fun dispose() {
+        synchronized(lock) {
+            if (state != State.IDLE) {
+                throw IllegalStateException("Stop or clean up the active recording before dispose().")
+            }
+            if (disposed) return
+            disposed = true
+        }
+        worker.shutdown()
+    }
+
+    private fun fail(message: String, cause: Throwable?) {
+        val shouldClean = synchronized(lock) {
+            if (cleanupStarted || state == State.IDLE || disposed) {
+                false
+            } else {
+                cleanupStarted = true
+                state = State.ERROR
+                true
+            }
+        }
+        if (!shouldClean) return
+
+        notifyState(State.ERROR)
+        worker.execute {
+            val session: CameraVideoSession?
+            val activeRecorder: VideoRecorder?
+            val file: File?
+            synchronized(lock) {
+                session = cameraSession
+                activeRecorder = recorder
+                file = outputFile
+            }
+
+            try { session?.close() } catch (_: Exception) {}
+            try { activeRecorder?.abort() } catch (_: Exception) {}
+            try { file?.delete() } catch (_: Exception) {}
+
+            val target: Listener?
+            synchronized(lock) {
+                recorder = null
+                cameraSession = null
+                outputFile = null
+                listener.also { target = it }
+                state = State.IDLE
+                cleanupStarted = false
+            }
+            notifyState(State.IDLE)
+            if (target != null) {
+                callbackExecutor.execute { target.onError(message, cause) }
+            }
+        }
+    }
+
+    private fun notifyState(newState: State) {
+        val target = synchronized(lock) { listener } ?: return
+        callbackExecutor.execute { target.onStateChanged(newState) }
+    }
+}
