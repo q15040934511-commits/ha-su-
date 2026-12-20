@@ -8,17 +8,14 @@ import android.media.MediaMuxer
 import android.view.Surface
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Surface-input H.264 recorder prototype.
+ * Encodes the Camera2 Surface as H.264 and microphone PCM as AAC-LC.
  *
- * Camera2 should add inputSurface to a recording capture session alongside
- * the preview Surface, then target both surfaces from a repeating request.
- * This class owns only the encoder/muxer lifecycle; it does not open the camera.
- *
- * Audio is intentionally omitted in this first prototype. AAC capture/muxing
- * needs a separate synchronized audio pipeline and microphone permission.
+ * Both encoded tracks are written by one muxer-drain thread. The muxer starts
+ * only after both output formats are available, and encoded samples are kept
+ * briefly in memory until that point. The first video PTS is normalized to
+ * zero; AAC PTS is derived from the number of PCM frames captured.
  */
 class VideoRecorder(
     private val outputFile: File,
@@ -27,220 +24,385 @@ class VideoRecorder(
     private val fps: Int = 60,
     private val bitRate: Int = 20_000_000,
     private val iFrameIntervalSeconds: Int = 2,
-    private val orientationHint: Int = 0
+    private val orientationHint: Int = 0,
+    private val onAudioError: (Throwable) -> Unit = {}
 ) {
-    private var codec: MediaCodec? = null
+    private data class PendingSample(
+        val track: Int,
+        val bytes: ByteArray,
+        val presentationTimeUs: Long,
+        val flags: Int
+    )
+
+    private var videoCodec: MediaCodec? = null
+    private var audioCapture: AacAudioCapture? = null
     private var muxer: MediaMuxer? = null
     private var inputSurface: Surface? = null
     private var worker: Thread? = null
     private var muxerStarted = false
     private var ownsOutputFile = false
     private var videoTrack = -1
-    private val stopRequested = AtomicBoolean(false)
+    private var audioTrack = -1
+    private var videoFormatReady = false
+    private var audioFormatReady = false
+    private var audioCaptureStarted = false
+    private val pendingSamples = ArrayList<PendingSample>()
+    private val stopRequested = java.util.concurrent.atomic.AtomicBoolean(false)
+
     @Volatile private var workerError: Throwable? = null
     @Volatile private var recordingFinished = false
+    @Volatile private var audioFailureReported = false
+    private var firstVideoPtsUs: Long? = null
+    private var lastVideoPtsUs = -1L
+    private var lastAudioPtsUs = -1L
 
     @Synchronized
     @Throws(IOException::class)
     fun prepare(): Surface {
-        check(codec == null) { "Recorder already prepared" }
+        check(videoCodec == null) { "Recorder already prepared." }
         require(width > 0 && height > 0 && fps > 0)
         require(width % 2 == 0 && height % 2 == 0) {
-            "YUV encoder dimensions must be even"
+            "Video encoder dimensions must be even."
         }
-        require(bitRate > 0) { "bitRate must be positive" }
-        require(iFrameIntervalSeconds > 0) { "I-frame interval must be positive" }
+        require(bitRate > 0) { "Video bitrate must be positive." }
+        require(iFrameIntervalSeconds > 0) { "I-frame interval must be positive." }
+        require(orientationHint in listOf(0, 90, 180, 270)) {
+            "orientationHint must be 0, 90, 180, or 270."
+        }
+
         val parent = outputFile.parentFile
         if (parent != null && !parent.exists() && !parent.mkdirs()) {
             throw IOException("Unable to create output directory: ${parent.absolutePath}")
         }
-
-        val format = MediaFormat.createVideoFormat(
-            MediaFormat.MIMETYPE_VIDEO_AVC, width, height
-        ).apply {
-            setInteger(
-                MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
-            )
-            setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iFrameIntervalSeconds)
+        if (!outputFile.createNewFile()) {
+            throw IOException("Output file already exists; choose a fresh temporary filename.")
         }
+        ownsOutputFile = true
 
-        require(orientationHint in listOf(0, 90, 180, 270)) {
-            "orientationHint must be 0, 90, 180, or 270"
-        }
-        val codecName = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-            .findEncoderForFormat(format)
-            ?: throw IOException(
-                "No AVC encoder advertises ${width}x${height} at ${fps} FPS."
-            )
-        val encoder = MediaCodec.createByCodecName(codecName)
+        var createdVideoCodec: MediaCodec? = null
+        var createdAudioCapture: AacAudioCapture? = null
         var createdSurface: Surface? = null
         var createdMuxer: MediaMuxer? = null
+
         try {
-            if (!outputFile.createNewFile()) {
-                throw IOException("Output file already exists; choose a fresh temporary filename.")
+            val format = MediaFormat.createVideoFormat(
+                MediaFormat.MIMETYPE_VIDEO_AVC,
+                width,
+                height
+            ).apply {
+                setInteger(
+                    MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+                )
+                setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iFrameIntervalSeconds)
             }
-            ownsOutputFile = true
-            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            createdSurface = encoder.createInputSurface()
+
+            val codecName = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+                .findEncoderForFormat(format)
+                ?: throw IOException(
+                    "No AVC encoder advertises ${width}x${height} at ${fps} FPS."
+                )
+
+            createdVideoCodec = MediaCodec.createByCodecName(codecName)
+            createdAudioCapture = AacAudioCapture()
+            createdVideoCodec.configure(
+                format,
+                null,
+                null,
+                MediaCodec.CONFIGURE_FLAG_ENCODE
+            )
+            createdSurface = createdVideoCodec.createInputSurface()
             createdMuxer = MediaMuxer(
                 outputFile.absolutePath,
                 MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
             )
             createdMuxer.setOrientationHint(orientationHint)
-            encoder.start()
-            codec = encoder
+            createdVideoCodec.start()
+
+            videoCodec = createdVideoCodec
+            audioCapture = createdAudioCapture
             inputSurface = createdSurface
             muxer = createdMuxer
             return createdSurface
         } catch (t: Throwable) {
             try { createdSurface?.release() } catch (_: Exception) {}
             try { createdMuxer?.release() } catch (_: Exception) {}
-            try { encoder.release() } catch (_: Exception) {}
+            try { createdAudioCapture?.release() } catch (_: Exception) {}
+            try { createdVideoCodec?.stop() } catch (_: Exception) {}
+            try { createdVideoCodec?.release() } catch (_: Exception) {}
             deleteOwnedOutputFile()
             throw t
         }
     }
 
+    /** Starts the shared output-drain thread before Camera2 starts producing frames. */
     @Synchronized
     fun start() {
-        check(codec != null) { "Call prepare() first" }
-        check(worker == null) { "Recorder already started" }
+        check(videoCodec != null) { "Call prepare() first." }
+        check(worker == null) { "Recorder already started." }
         stopRequested.set(false)
         recordingFinished = false
-        worker = Thread({ drainLoop() }, "xpan-video-encoder").apply { start() }
+        workerError = null
+        worker = Thread({ drainLoop() }, "xpan-avc-aac-muxer").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     /**
-     * Stop the camera repeating request before calling stop(), so no new camera
-     * buffers are queued while the encoder receives end-of-stream.
+     * Starts microphone input immediately after Camera2 has accepted its
+     * repeating video request, keeping audio startup close to the first frame.
      */
     @Synchronized
-    fun stop(timeoutMs: Long = 15_000L): File {
-        val thread = worker ?: error("Recorder has not started")
+    fun startAudioCapture() {
+        check(worker != null) { "Call start() before starting audio capture." }
+        check(!audioCaptureStarted) { "Audio capture already started." }
+        val capture = audioCapture ?: error("AAC capture was not prepared.")
+        capture.start { error ->
+            if (!audioFailureReported) {
+                audioFailureReported = true
+                try { onAudioError(error) } catch (_: Exception) {}
+            }
+        }
+        audioCaptureStarted = true
+    }
+
+    /**
+     * Call only after Camera2 stops sending frames. Microphone capture is
+     * stopped and AAC EOS queued before the video encoder receives EOS.
+     */
+    @Synchronized
+    @Throws(IOException::class)
+    fun stop(timeoutMs: Long = 25_000L): File {
+        val thread = worker ?: error("Recorder has not been started.")
+        if (audioCaptureStarted) {
+            audioCapture?.stopAndSignalEndOfStream()
+        }
         stopRequested.set(true)
-        thread.join(timeoutMs)
-        check(!thread.isAlive) { "Encoder drain timed out; output may be incomplete" }
+        joinDrainThread(thread, timeoutMs)
+
         val failure = workerError
-        val finished = recordingFinished
         if (failure != null) {
             deleteOwnedOutputFile()
-            throw IOException("Video encoding failed", failure)
+            throw IOException("Audio/video encoding failed.", failure)
         }
-        if (!finished) {
+        if (!recordingFinished) {
             deleteOwnedOutputFile()
-            throw IOException("Encoder did not finish the MP4 stream")
+            throw IOException("The audio/video MP4 stream did not reach end-of-stream.")
         }
-        if (!outputFile.exists() || outputFile.length() <= 0L) {
+        if (!outputFile.isFile || outputFile.length() <= 0L) {
             deleteOwnedOutputFile()
-            throw IOException("MP4 output was not created or is empty.")
+            throw IOException("The MP4 output was not created or is empty.")
         }
-        // Keep the encoder Surface and codec alive until the Camera2 session
-        // that targets this Surface has reported onClosed().
         return outputFile
     }
 
     private fun drainLoop() {
-        val encoder = codec ?: return
-        val info = MediaCodec.BufferInfo()
-        var eos = false
-        var eosSignaled = false
-        var eosDeadlineNs = 0L
+        val video = videoCodec ?: return
+        val audio = audioCapture?.encoder ?: return
+        val videoInfo = MediaCodec.BufferInfo()
+        val audioInfo = MediaCodec.BufferInfo()
+        var videoEos = false
+        var audioEos = false
+        var videoEosSignaled = false
+
         try {
-            while (!eos) {
-                if (stopRequested.get() && !eosSignaled) {
-                    encoder.signalEndOfInputStream()
-                    eosSignaled = true
-                    eosDeadlineNs = System.nanoTime() + EOS_TIMEOUT_NS
+            while (!videoEos || (audioCaptureStarted && !audioEos)) {
+                if (stopRequested.get() && !videoEosSignaled) {
+                    video.signalEndOfInputStream()
+                    videoEosSignaled = true
                 }
 
-                if (eosSignaled && System.nanoTime() > eosDeadlineNs) {
-                    throw IOException("Timed out waiting for encoder end-of-stream.")
-                }
+                audioCapture?.failure?.let { throw IOException("AAC input failed.", it) }
 
-                val index = encoder.dequeueOutputBuffer(info, 10_000L)
+                val videoIndex = video.dequeueOutputBuffer(videoInfo, VIDEO_DEQUEUE_TIMEOUT_US)
                 when {
-                    index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                        if (!stopRequested.get()) continue
+                    videoIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        check(!videoFormatReady) { "H.264 output format changed more than once." }
+                        videoTrack = muxer!!.addTrack(video.outputFormat)
+                        videoFormatReady = true
+                        startMuxerWhenReady()
                     }
-                    index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        check(!muxerStarted) { "Encoder output format changed twice" }
-                        val format = encoder.outputFormat
-                        videoTrack = muxer!!.addTrack(format)
-                        muxer!!.start()
-                        muxerStarted = true
-                    }
-                    index >= 0 -> {
-                        val buffer = encoder.getOutputBuffer(index)
-                            ?: error("Encoder returned a null output buffer")
-                        val isCodecConfig =
-                            (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
-                        if (info.size > 0 && !isCodecConfig) {
-                            check(muxerStarted) { "Encoded data arrived before muxer start" }
-                            buffer.position(info.offset)
-                            buffer.limit(info.offset + info.size)
-                            muxer!!.writeSampleData(videoTrack, buffer, info)
+                    videoIndex >= 0 -> {
+                        val isConfig = (videoInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                        if (videoInfo.size > 0 && !isConfig) {
+                            val buffer = video.getOutputBuffer(videoIndex)
+                                ?: throw IOException("H.264 encoder returned a null output buffer.")
+                            val bytes = copyBuffer(buffer, videoInfo)
+                            val pts = normalizeVideoPresentationTime(videoInfo.presentationTimeUs)
+                            writeOrQueueSample(videoTrack, bytes, pts, videoInfo.flags)
                         }
-                        eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                        encoder.releaseOutputBuffer(index, false)
+                        videoEos =
+                            (videoInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                        video.releaseOutputBuffer(videoIndex, false)
+                    }
+                }
+
+                if (audioCaptureStarted && !audioEos) {
+                    val audioIndex = audio.dequeueOutputBuffer(audioInfo, AUDIO_DEQUEUE_TIMEOUT_US)
+                    when {
+                        audioIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            check(!audioFormatReady) {
+                                "AAC output format changed more than once."
+                            }
+                            audioTrack = muxer!!.addTrack(audio.outputFormat)
+                            audioFormatReady = true
+                            startMuxerWhenReady()
+                        }
+                        audioIndex >= 0 -> {
+                            val isConfig =
+                                (audioInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            if (audioInfo.size > 0 && !isConfig) {
+                                val buffer = audio.getOutputBuffer(audioIndex)
+                                    ?: throw IOException("AAC encoder returned a null output buffer.")
+                                val bytes = copyBuffer(buffer, audioInfo)
+                                val pts = normalizeAudioPresentationTime(audioInfo.presentationTimeUs)
+                                writeOrQueueSample(audioTrack, bytes, pts, audioInfo.flags)
+                            }
+                            audioEos =
+                                (audioInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                            audio.releaseOutputBuffer(audioIndex, false)
+                        }
                     }
                 }
             }
-            if (muxerStarted) {
-                muxer!!.stop()
-                muxerStarted = false
-            }
+
+            check(muxerStarted) { "MP4 muxer never received both encoded output formats." }
+            muxer!!.stop()
+            muxerStarted = false
             recordingFinished = true
         } catch (t: Throwable) {
             workerError = t
         }
     }
 
+    private fun copyBuffer(
+        buffer: java.nio.ByteBuffer,
+        info: MediaCodec.BufferInfo
+    ): ByteArray {
+        val duplicate = buffer.duplicate()
+        duplicate.position(info.offset)
+        duplicate.limit(info.offset + info.size)
+        return ByteArray(info.size).also { duplicate.get(it) }
+    }
+
+    private fun normalizeVideoPresentationTime(sourcePtsUs: Long): Long {
+        val base = firstVideoPtsUs ?: sourcePtsUs.also { firstVideoPtsUs = it }
+        val relative = (sourcePtsUs - base).coerceAtLeast(0L)
+        val monotonic = relative.coerceAtLeast(lastVideoPtsUs + 1L)
+        lastVideoPtsUs = monotonic
+        return monotonic
+    }
+
+    private fun normalizeAudioPresentationTime(sourcePtsUs: Long): Long {
+        val monotonic = sourcePtsUs.coerceAtLeast(lastAudioPtsUs + 1L)
+        lastAudioPtsUs = monotonic
+        return monotonic
+    }
+
+    private fun writeOrQueueSample(
+        track: Int,
+        bytes: ByteArray,
+        presentationTimeUs: Long,
+        flags: Int
+    ) {
+        if (track < 0) throw IOException("An encoded sample has no muxer track.")
+        if (!muxerStarted) {
+            pendingSamples += PendingSample(track, bytes, presentationTimeUs, flags)
+            return
+        }
+        writeSample(PendingSample(track, bytes, presentationTimeUs, flags))
+    }
+
+    private fun startMuxerWhenReady() {
+        if (muxerStarted || !videoFormatReady || !audioFormatReady) return
+        muxer!!.start()
+        muxerStarted = true
+
+        val ordered = pendingSamples.sortedBy { it.presentationTimeUs }
+        pendingSamples.clear()
+        ordered.forEach(::writeSample)
+    }
+
+    private fun writeSample(sample: PendingSample) {
+        val buffer = java.nio.ByteBuffer.wrap(sample.bytes)
+        val info = MediaCodec.BufferInfo().apply {
+            set(0, sample.bytes.size, sample.presentationTimeUs, sample.flags)
+        }
+        muxer!!.writeSampleData(sample.track, buffer, info)
+    }
+
+    private fun joinDrainThread(thread: Thread, timeoutMs: Long) {
+        try {
+            thread.join(timeoutMs)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("Interrupted while waiting for the MP4 encoder to finish.")
+        }
+        if (thread.isAlive) {
+            throw IOException("Timed out waiting for H.264/AAC output drain.")
+        }
+    }
+
     /**
-     * Release the encoder Surface only after the Camera2 session that targeted
-     * it has completed its close callback. stop() finalizes the MP4 but keeps
-     * this Surface alive until this method is called.
+     * The Camera2 recording session must report onClosed() before this is
+     * called, because it still owns a reference to the encoder input Surface.
      */
     @Synchronized
     fun releaseAfterSessionClosed() {
         check(recordingFinished) {
-            "The encoder stream must reach EOS before normal resource release."
+            "Both encoded tracks must reach EOS before normal resource release."
         }
         check(worker?.isAlive != true) {
-            "Encoder worker is still active; refusing to release resources concurrently."
+            "The muxer worker is still active; refusing concurrent release."
         }
         releaseResources()
     }
 
+    /**
+     * Discards a failed or cancelled recording. Unlike normal completion,
+     * abort always deletes the temporary file owned by this recorder.
+     */
     @Synchronized
     fun abort() {
+        try {
+            if (audioCaptureStarted) audioCapture?.stopAndSignalEndOfStream()
+        } catch (_: Exception) {
+            // Continue teardown; the output will be discarded below.
+        }
         stopRequested.set(true)
-        try { worker?.join(15_000L) } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        val thread = worker
+        if (thread != null) {
+            try { thread.join(15_000L) } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            check(!thread.isAlive) {
+                "The muxer worker is still active; refusing concurrent release."
+            }
         }
-        check(worker?.isAlive != true) {
-            "Encoder worker is still active; refusing to release resources concurrently"
-        }
-        val keepCompletedOutput = recordingFinished && workerError == null
         releaseResources()
-        if (!keepCompletedOutput) deleteOwnedOutputFile()
+        deleteOwnedOutputFile()
     }
 
     @Synchronized
     private fun releaseResources() {
         try { inputSurface?.release() } catch (_: Exception) {}
         inputSurface = null
-        try { codec?.stop() } catch (_: Exception) {}
-        try { codec?.release() } catch (_: Exception) {}
-        codec = null
+        try { audioCapture?.release() } catch (_: Exception) {}
+        audioCapture = null
+        try { videoCodec?.stop() } catch (_: Exception) {}
+        try { videoCodec?.release() } catch (_: Exception) {}
+        videoCodec = null
         try {
             if (muxerStarted) muxer?.stop()
         } catch (_: Exception) {}
         try { muxer?.release() } catch (_: Exception) {}
         muxer = null
         worker = null
+        pendingSamples.clear()
+        audioCaptureStarted = false
     }
 
     private fun deleteOwnedOutputFile() {
@@ -250,9 +412,10 @@ class VideoRecorder(
     }
 
     fun inputSurface(): Surface =
-        inputSurface ?: error("Call prepare() before requesting the input Surface")
+        inputSurface ?: error("Call prepare() before requesting the encoder Surface.")
 
     private companion object {
-        const val EOS_TIMEOUT_NS = 10_000_000_000L
+        const val VIDEO_DEQUEUE_TIMEOUT_US = 10_000L
+        const val AUDIO_DEQUEUE_TIMEOUT_US = 0L
     }
 }
