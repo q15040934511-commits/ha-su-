@@ -1,5 +1,6 @@
 package com.xpanmode.app.prototype
 
+import android.annotation.SuppressLint
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -20,6 +21,7 @@ import kotlin.math.min
  * thread scheduling time, so AAC samples have a monotonic media timeline.
  * The owning VideoRecorder drains the encoder output into the shared MP4 muxer.
  */
+@SuppressLint("MissingPermission")
 internal class AacAudioCapture(
     context: Context,
     val sampleRate: Int = DEFAULT_SAMPLE_RATE,
