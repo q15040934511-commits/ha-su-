@@ -1,41 +1,50 @@
 # 技术检查记录
 
-## 本轮新增代码
+## 已实现的第一阶段：生命周期与资源管理
 
 1. 新增 `CameraLifecycleCoordinator.kt`，统一管理 CameraDevice 打开、照片预览、录像启动/停止和关闭流程。
-2. 加入 CameraDevice 的 `onDisconnected`、`onError`、`onClosed` 处理，异常时进入资源收尾流程。
-3. 照片与录像模式切换前，先关闭旧 CameraCaptureSession，再关闭其 ImageReader；模式转换期间阻止重复关闭抢跑。
-4. 关闭请求支持录像准备阶段取消、录制中正常停止，以及正在停止时等待收尾。
-5. 新增 `CameraPhotoQualityPolicy.kt`：选择相机公开支持的最大 JPEG 或 RAW_SENSOR 输出尺寸；JPEG quality 设为 100；只在设备公开支持时启用高质量降噪、锐化、热像素与 shading 模式。
-6. 新增 `CameraPhotoCapturePipeline.kt`：实际采集 JPEG 并直接保存 ImageReader 输出；RAW_SENSOR 通过 `DngCreator` 保存为 DNG；写文件放在独立执行器，失败时清理不完整文件。
-7. 新增 `VideoRecordingController.cancel()`，供设备断开和宿主关闭时结束录制准备或丢弃未完成临时文件。
-8. CameraDevice 打开前以及读取特征前显式检查 CAMERA 权限，防止权限被拒绝或运行中撤销时继续访问。
+2. 接入 CameraDevice 的 `onDisconnected`、`onError`、`onClosed` 处理；异常时进入资源收尾流程。
+3. 通过打开代次标识过滤旧 CameraDevice 回调，避免旧设备的延迟回调影响新设备。
+4. 照片与录像模式切换前先关闭旧 CameraCaptureSession，再关闭 ImageReader，完成后才创建新模式。
+5. 增加宿主停止/恢复接口；恢复请求若遇到旧设备仍在关闭，会等待关闭完成后重新打开。
+6. 录像准备阶段取消、录制中正常停止、设备错误时取消和编码器资源回收。
+7. 照片、录像 Session 关闭回调幂等化；支持重复关闭和多个关闭等待回调。
+8. 相机打开前检查 CAMERA 权限，处理权限未授予或运行中撤销。
+9. 照片 JPEG 缓冲在 Camera Handler 上复制后立即释放；RAW/DNG 写入期间保留 Image，直到异步 DNG 保存结束后才关闭 ImageReader。
+10. 照片与录像目标文件使用 `createNewFile()` 原子占位，只清理当前流程明确拥有的文件，避免初始化失败时误删用户已有文件。
 
-## 先前已修复
+## 已实现的第三阶段：照片质量源码
 
-- Camera2 配置失败时等待 `onClosed()`，避免提前释放编码器 Surface。
-- 无可用预览尺寸时返回空结果，不伪造 1280×720 默认尺寸。
-- MediaCodec EOS 排空增加 10 秒超时。
-- MediaStore 发布完成时检查 `IS_PENDING=0` 更新结果。
-- 正常停止录像时先停止 repeating request，完成 EOS 与 MP4 封装，再关闭 Session，最后释放编码器 Surface。
-- 录像启动前拒绝已存在的目标文件，避免初始化失败时误删旧文件。
-- Session 关闭回调幂等化，支持重复关闭及多个等待回调。
-- 录像 Session 意外关闭时通知控制器执行资源清理。
+1. 新增 `CameraPhotoQualityPolicy.kt`，选择 Camera2 公布的最大 JPEG 或 RAW_SENSOR 输出尺寸。
+2. JPEG 请求设置 quality 100；直接保存 Camera2 JPEG 输出，不进行二次 JPEG 压缩。
+3. 设备公开支持时启用高质量降噪、Edge、Hot Pixel 和 Shading 模式。
+4. RAW_SENSOR 输出使用 `DngCreator` 保存为 DNG，不把 RAW 转成有损 JPEG。
+5. 根据前/后摄像头传感器方向与设备方向计算照片方向，写入 JPEG 或 DNG 元数据。
+6. 文件异步写入；写入失败、拍摄失败、关闭中断时清理未完成的自有文件。
+7. 延迟 ImageReader 关闭，避免 DNG 异步写入期间图像缓冲被提前释放。
 
-## CI 记录
+## 其他录像源码
 
-- `50610051986`：照片质量策略 Kotlin 编译与 Android Lint 成功。
-- `50610055095`：JPEG / RAW-DNG 采集管线 Kotlin 编译与 Android Lint 成功。
-- `50610159225`：生命周期协调器 Kotlin 编译成功，但 Android Lint 因缺少显式 CAMERA 权限检查失败。
-- 后续提交 `5ce191bf6f7e278b5b5156fdebc70f1d26b81f23` 已补上权限检查；该版本的 CI 结果以 GitHub Actions 最新运行记录为准。
-- Kotlin 编译、Android Lint、真机运行是不同层级的检查，不互相替代。
+- H.264 / MP4 Surface 输入编码原型，默认目标 60 FPS。
+- 编码器能力查询、码率与分辨率参数。
+- 正常停止、EOS 排空超时、Session 关闭后释放编码器 Surface。
+- 当前仍无 AAC 音轨；音画同步、暂停/恢复和录像中拍照属于后续源码任务。
 
-## 当前明确未完成的源码
+## 自动化测试与 CI
 
-- AAC 音频采集、音画同步与录像暂停/恢复。
-- 完整相机应用 UI、权限申请界面、相机切换控件和安装包工程。
-- 自动化状态机测试仍需补充；目标设备实测统一放在源码开发完成之后。
+- `CameraPhotoQualityPolicyTest.kt`：方向转换、前后摄像头旋转方向和非法输入。
+- `CameraPreviewFpsMonitorTest.kt`：60 FPS 时间戳统计、超时帧间隔计数、传感器时间戳回退重置。
+- 当前纯 JVM 单元测试共 7 项。
+- 第 21 次运行 `50610827374`，对应提交 `9a62820b4f02673b4c21e43000fbb0f27abb60b3`：Kotlin 编译、7 项 JVM 单元测试和 Android Lint 全部成功。
+- 后续 ImageReader 延迟关闭和宿主恢复时序修复已提交，最新运行需单独确认；不能沿用旧提交的成功结论。
 
-## 最终设备验收
+## 当前工程边界
 
-等源码和应用接入全部完成后，再集中检查目标设备的镜头选择、照片保存、DNG 文件可读性、视频播放完整性、模式切换和异常恢复。不在当前开发阶段安排重复的长时间帧率跑分。
+- 当前仓库是 Android Library 原型编译工程，不包含实际相机应用 `app` 模块、Activity、界面和完整安装配置。
+- 源码模块可以直接在本仓库维护与 CI 编译；要生成用户可安装 APK，还需要接入完整 Android application 工程。
+- Camera2 设备状态回调与实际镜头输出的自动化验证需要最终设备或 instrumentation 环境，统一放在源码开发完成后的验收阶段。
+- 不把帧率监测模块描述为掉帧优化器；只有最终验收定位出可复现的软件瓶颈，才针对原因修复。
+
+## 最后阶段设备验收
+
+源码和完整应用接入结束后，再集中检查目标设备的相机开关、后台恢复、照片/录像模式切换、JPEG/DNG 文件、视频完整性和异常恢复。
