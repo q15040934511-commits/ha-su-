@@ -53,6 +53,7 @@ class CameraVideoSession(
     private var captureSession: CameraCaptureSession? = null
     private var listener: Listener? = null
     private var repeatingSequenceId = -1
+    private var repeatingStarted = false
     private var stopCompletion: (() -> Unit)? = null
     private val closeCallbacks = mutableListOf<() -> Unit>()
     private var closeCompleted = false
@@ -116,8 +117,16 @@ class CameraVideoSession(
 
                         override fun onClosed(session: CameraCaptureSession) {
                             if (captureSession === session) captureSession = null
+                            val unexpectedClose = repeatingStarted && !isStopping && !closeRequested
+                            repeatingStarted = false
                             if (isStopping) finishStopCallback()
                             if (closeRequested) finishCloseCallbacks()
+                            if (unexpectedClose) {
+                                dispatchError(
+                                    listener,
+                                    "The recording camera session closed unexpectedly."
+                                )
+                            }
                         }
                     }
                 )
@@ -199,6 +208,7 @@ class CameraVideoSession(
                 captureCallback,
                 cameraHandler
             )
+            repeatingStarted = true
             callbackExecutor.execute {
                 listener?.onStarted()
             }
