@@ -1,0 +1,163 @@
+name: Build Original Hassle Kam 6.2 With Video
+
+on:
+  push:
+    branches:
+      - feature/hasslekam-62-video-test
+    paths:
+      - "video-patch/**"
+      - "prototype/**"
+      - ".github/workflows/build-hasslekam-62-video.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-original-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out video patch and recording modules
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platforms;android-34"
+
+      - name: Install APK build tools
+        run: |
+          set -euo pipefail
+          sdkmanager "build-tools;34.0.0"
+          curl -fL --retry 3 "https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar" -o /tmp/apktool.jar
+          echo '#!/bin/sh' > /usr/local/bin/apktool
+          echo 'exec java -jar /tmp/apktool.jar "$@"' >> /usr/local/bin/apktool
+          chmod +x /usr/local/bin/apktool
+
+      - name: Download and verify the exact Chinese 6.2 base APK
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/hk62
+          curl -fL --retry 3 "https://raw.githubusercontent.com/Bai-2008/Hassle-Kam-CN/4dd5c4752a9a9e4e62d7c735a30a9e074ba6af6b/Hassle-Kam-6.2-CN.apk" -o /tmp/hk62/base.apk
+          echo "dd628b83b5a84712353d23bfefc81e91c63d90568a15ad5871f8eca50fc01e79  /tmp/hk62/base.apk" | sha256sum -c -
+
+      - name: Build video patch helper DEX from the tested recorder modules
+        run: |
+          set -euo pipefail
+          mkdir -p video-patch/patch/src/main/java/com/xpanmode/app/patch
+          mkdir -p video-patch/patch/src/main/java/com/xpanmode/app/prototype
+          cp video-patch/VideoPatchApplication.kt video-patch/patch/src/main/java/com/xpanmode/app/patch/
+          for f in AacAudioCapture.kt AacTimestampPolicy.kt CameraFpsPolicy.kt CameraPreviewFpsMonitor.kt CameraSessionStartGate.kt CameraVideoSession.kt VideoEncoderCapabilities.kt VideoMediaStorePublisher.kt VideoRecorder.kt VideoRecordingController.kt; do
+            cp "prototype/$f" video-patch/patch/src/main/java/com/xpanmode/app/prototype/
+          done
+          gradle -p video-patch :patch:assembleRelease --no-daemon
+          CLASSES_JAR=$(find video-patch/patch/build/intermediates/aar_main_jar/release -name classes.jar | head -1)
+          test -n "$CLASSES_JAR"
+          KOTLIN_STDLIB=$(find "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.3.0" -name '*.jar' | head -1)
+          test -n "$KOTLIN_STDLIB"
+          mkdir -p /tmp/hk62/dex
+          "$ANDROID_HOME/build-tools/34.0.0/d8" --release --min-api 29 --lib "$ANDROID_HOME/platforms/android-34/android.jar" --classpath "$KOTLIN_STDLIB" --output /tmp/hk62/dex "$CLASSES_JAR"
+          test -s /tmp/hk62/dex/classes.dex
+          echo "Compiled patch DEX:"
+          ls -lh /tmp/hk62/dex/classes.dex
+          jar tf "$CLASSES_JAR" | grep -E 'VideoPatchApplication|VideoRecordingController' | head -30
+
+      - name: Patch the original APK in place without replacing its camera UI
+        run: |
+          set -euo pipefail
+          apktool d -f /tmp/hk62/base.apk -o /tmp/hk62/decoded >/dev/null
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          p=Path("/tmp/hk62/decoded/AndroidManifest.xml")
+          ET.register_namespace("android","http://schemas.android.com/apk/res/android")
+          tree=ET.parse(p)
+          root=tree.getroot()
+          ns="{http://schemas.android.com/apk/res/android}"
+          old="com.xpanmode.app.cn"
+          new="com.xpanmode.app.cn.video"
+          root.set("package",new)
+          app=root.find("application")
+          if app is None:
+              raise SystemExit("Missing application element")
+          app.set(ns+"name","com.xpanmode.app.patch.VideoPatchApplication")
+          app.set(ns+"label","Hassle Kam 6.2 录像测试版")
+          # The original app is kept intact; only this side-by-side test build gets a new package id.
+          for node in root.iter():
+              name=node.get(ns+"name")
+              if name and name.startswith(old+".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"):
+                  node.set(ns+"name",name.replace(old,new,1))
+              authority=node.get(ns+"authorities")
+              if authority and authority.startswith(old+"."):
+                  node.set(ns+"authorities",authority.replace(old,new,1))
+          if not any(n.get(ns+"name")=="android.permission.RECORD_AUDIO" for n in root.findall("uses-permission")):
+              ET.SubElement(root,"uses-permission",{ns+"name":"android.permission.RECORD_AUDIO"})
+          tree.write(p,encoding="utf-8",xml_declaration=True)
+          print("Patched manifest package, Application, microphone permission and AndroidX provider authority.")
+          PY
+          MAIN=$(find /tmp/hk62/decoded -path '*smali*' -name MainActivity.smali | head -1)
+          test -n "$MAIN"
+          python3 - "$MAIN" <<'PY'
+          import re,sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          s=p.read_text()
+          needle=r'(\.method public onRequestPermissionsResult\(I\[Ljava/lang/String;\[I\)V\n\s+\.locals\s+(\d+)\n)'
+          m=re.search(needle,s)
+          if not m:
+              raise SystemExit("Could not locate MainActivity permission callback")
+          if "VideoPatchApplication;->onAudioPermissionResult" in s:
+              raise SystemExit("Permission hook already exists")
+          hook=(m.group(1)+
+                "    const/16 v0, 0x4d2\n"
+                "    if-ne p1, v0, :hk62_original_permission_result\n"
+                "    invoke-static {p0, p3}, Lcom/xpanmode/app/patch/VideoPatchApplication;->onAudioPermissionResult(Landroid/app/Activity;[I)V\n"
+                "    return-void\n"
+                "    :hk62_original_permission_result\n")
+          s=s[:m.start()]+hook+s[m.end():]
+          p.write_text(s)
+          print("Added dedicated microphone permission callback without changing the original camera permission flow.")
+          PY
+          apktool b /tmp/hk62/decoded -o /tmp/hk62/unsigned.apk
+          cp /tmp/hk62/dex/classes.dex /tmp/classes4.dex
+          (cd /tmp && zip -q /tmp/hk62/unsigned.apk classes4.dex)
+          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -p 4 /tmp/hk62/unsigned.apk /tmp/hk62/aligned.apk
+          keytool -genkeypair -noprompt -keystore /tmp/hk62/video-test.jks -storepass "testpass123" -keypass "testpass123" -alias "hk62video" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Hassle Kam 6.2 Video Test"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign --ks /tmp/hk62/video-test.jks --ks-key-alias hk62video --ks-pass pass:testpass123 --key-pass pass:testpass123 --out /tmp/hk62/HassleKam-6.2-Video-Test.apk /tmp/hk62/aligned.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose /tmp/hk62/HassleKam-6.2-Video-Test.apk
+          unzip -t /tmp/hk62/HassleKam-6.2-Video-Test.apk | tail -2
+          unzip -l /tmp/hk62/HassleKam-6.2-Video-Test.apk | grep -E 'classes[0-9]*\.dex'
+          sha256sum /tmp/hk62/HassleKam-6.2-Video-Test.apk
+
+      - name: Write build notes
+        run: |
+          cat > /tmp/hk62/测试包说明.md <<'EOF'
+          # Hassle Kam 6.2 录像测试版
+
+          - 基础包：用户提供的 Hassle Kam 6.2 中文包，构建前 SHA-256 已核对。
+          - 应用包名：com.xpanmode.app.cn.video（可与原版并存，不覆盖原版）。
+          - 原版主界面、CameraLayout、CameraController、拍照与照片处理代码及资源保留在原 APK 内。
+          - 新增：原深色设置面板中的“拍摄模式（照片/录像）”；在录像模式下复用原快门开始/停止。
+          - 录像：H.264 + AAC，优先尝试相机/编码器共同支持的 1080p60，其次 720p60、1080p30、720p30；实际能力由手机硬件决定。
+          - 保存位置：Movies/Hassle Kam。
+          - 首次录像需授予麦克风权限。
+          - 测试包使用独立测试签名，不能覆盖原签名版本；原版不会被删除。
+          - 尚需真机验证：实际录像启动、持续帧率、镜头切换限制、音画同步和长时间稳定性。
+          EOF
+
+      - name: Upload installable APK and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: HassleKam-6.2-Video-Test
+          path: |
+            /tmp/hk62/HassleKam-6.2-Video-Test.apk
+            /tmp/hk62/测试包说明.md
+          if-no-files-found: error
+          retention-days: 30
