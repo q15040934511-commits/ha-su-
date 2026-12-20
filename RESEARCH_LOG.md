@@ -1,50 +1,41 @@
 # 技术检查记录
 
-## 代码模块
+## 本轮新增代码
 
-- Camera2 预览策略与帧率监测
-- 照片预览 Session
-- 录像 Preview + MediaCodec Surface Session
-- H.264 / MP4 编码与保存
-- Camera2 设备能力与输出组合诊断
+1. 新增 `CameraLifecycleCoordinator.kt`，统一管理 CameraDevice 打开、照片预览、录像启动/停止和关闭流程。
+2. 加入 CameraDevice 的 `onDisconnected`、`onError`、`onClosed` 处理，异常时进入资源收尾流程。
+3. 照片与录像模式切换前，先关闭旧 CameraCaptureSession，再关闭其 ImageReader；模式转换期间阻止重复关闭抢跑。
+4. 关闭请求支持录像准备阶段取消、录制中正常停止，以及正在停止时等待收尾。
+5. 新增 `CameraPhotoQualityPolicy.kt`：选择相机公开支持的最大 JPEG 或 RAW_SENSOR 输出尺寸；JPEG quality 设为 100；只在设备公开支持时启用高质量降噪、锐化、热像素与 shading 模式。
+6. 新增 `CameraPhotoCapturePipeline.kt`：实际采集 JPEG 并直接保存 ImageReader 输出；RAW_SENSOR 通过 `DngCreator` 保存为 DNG；写文件放在独立执行器，失败时清理不完整文件。
+7. 新增 `VideoRecordingController.cancel()`，供设备断开和宿主关闭时结束录制准备或丢弃未完成临时文件。
+8. CameraDevice 打开前以及读取特征前显式检查 CAMERA 权限，防止权限被拒绝或运行中撤销时继续访问。
 
-## 已修正的问题
+## 先前已修复
 
-1. Camera2 配置失败时，关闭流程等待 `onClosed()`，避免提前释放编码器 Surface。
-2. 无可用预览尺寸时返回空结果，不再伪造 1280×720 默认尺寸。
-3. MediaCodec EOS 排空增加 10 秒超时，避免工作线程无限等待。
-4. MediaStore 发布完成时检查 `IS_PENDING=0` 更新结果。
-5. 正常停止录像时，先停止 repeating request、完成 EOS 与 MP4 封装，再关闭 Camera2 Session，最后释放编码器 Surface。
-6. 录像启动前拒绝已存在的目标文件，避免初始化失败时误删旧文件。
-7. 拍照和录像 Session 设置 AE FPS 范围前，先验证该范围是否由相机公开支持。
-8. 照片与录像 Session 的关闭回调改为幂等处理；重复关闭会收到完成通知，并保留多个并发关闭请求的回调。
-9. 录像 Session 在 repeating 已启动后若意外触发 onClosed，会向控制器报告错误，让控制器进入录制资源清理流程。
-10. 录像 Session 关闭时直接发起 CameraCaptureSession.close()，不再额外依赖可能已经错过的 stopRepeating 序列回调；正常停止录像仍先完成 EOS 与封装再关闭 Session。
+- Camera2 配置失败时等待 `onClosed()`，避免提前释放编码器 Surface。
+- 无可用预览尺寸时返回空结果，不伪造 1280×720 默认尺寸。
+- MediaCodec EOS 排空增加 10 秒超时。
+- MediaStore 发布完成时检查 `IS_PENDING=0` 更新结果。
+- 正常停止录像时先停止 repeating request，完成 EOS 与 MP4 封装，再关闭 Session，最后释放编码器 Surface。
+- 录像启动前拒绝已存在的目标文件，避免初始化失败时误删旧文件。
+- Session 关闭回调幂等化，支持重复关闭及多个等待回调。
+- 录像 Session 意外关闭时通知控制器执行资源清理。
 
-## 自动检查
+## CI 记录
 
-- 先前第 18 次运行：`50608756721`，Kotlin 原型编译与 Android Lint 均成功。
-- 本次 Session 生命周期修正触发的第 20 次运行：`50609423792`，记录时仍处于排队状态。
-- 第 18 次成功只覆盖其对应提交，不能替代本次代码的 CI 结果。
-- 即使 CI 成功，也只代表独立原型通过编译和静态检查，不代表已完成真机功能验收。
+- `50610051986`：照片质量策略 Kotlin 编译与 Android Lint 成功。
+- `50610055095`：JPEG / RAW-DNG 采集管线 Kotlin 编译与 Android Lint 成功。
+- `50610159225`：生命周期协调器 Kotlin 编译成功，但 Android Lint 因缺少显式 CAMERA 权限检查失败。
+- 后续提交 `5ce191bf6f7e278b5b5156fdebc70f1d26b81f23` 已补上权限检查；该版本的 CI 结果以 GitHub Actions 最新运行记录为准。
+- Kotlin 编译、Android Lint、真机运行是不同层级的检查，不互相替代。
 
-## 当前限制
+## 当前明确未完成的源码
 
-- Camera2 多输出组合和真实帧率必须在目标设备验证。
-- 当前录像为无音轨 H.264 / MP4 原型。
-- 录像模式需要替换照片 Session；录像结束后由调用方重建照片 Session。
-- 尚无完整 UI 接入、AAC 音频、录像中拍照或自动化设备测试。
-- 照片原始质量、RAW/DNG 输出和 EXIF 保留尚未形成完整对比测试。
+- AAC 音频采集、音画同步与录像暂停/恢复。
+- 完整相机应用 UI、权限申请界面、相机切换控件和安装包工程。
+- 自动化状态机测试仍需补充；目标设备实测统一放在源码开发完成之后。
 
-## 待验证
+## 最终设备验收
 
-- 相机断开、应用退后台、编码器异常和线程中断时的资源清理。
-- Session 状态机和控制器的单元测试。
-- iQOO Z9 每颗镜头的真实 60 FPS 预览。
-- 1080p30 / 1080p60 长时间录像、帧数、时间戳、温度和播放兼容性。
-- AAC 音轨及音画同步。
-- 照片格式、分辨率、EXIF 与保存前后画质。
-
-## 下一阶段
-
-按 `docs/UPGRADE_ROADMAP.md` 执行，优先完成异常生命周期测试和目标设备预览测量，再扩展音频与更高规格录像。
+等源码和应用接入全部完成后，再集中检查目标设备的镜头选择、照片保存、DNG 文件可读性、视频播放完整性、模式切换和异常恢复。不在当前开发阶段安排重复的长时间帧率跑分。
