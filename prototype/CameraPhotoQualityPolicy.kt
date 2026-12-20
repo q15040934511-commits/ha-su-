@@ -56,6 +56,18 @@ object CameraPhotoQualityPolicy {
         )
     }
 
+    fun exifOrientationForDegrees(degrees: Int): Int {
+        require(degrees in 0..359 && degrees % 90 == 0) {
+            "Photo orientation must be 0, 90, 180, or 270 degrees."
+        }
+        return when (degrees) {
+            90 -> android.media.ExifInterface.ORIENTATION_ROTATE_90
+            180 -> android.media.ExifInterface.ORIENTATION_ROTATE_180
+            270 -> android.media.ExifInterface.ORIENTATION_ROTATE_270
+            else -> android.media.ExifInterface.ORIENTATION_NORMAL
+        }
+    }
+
     fun apply(
         characteristics: CameraCharacteristics,
         builder: CaptureRequest.Builder,
