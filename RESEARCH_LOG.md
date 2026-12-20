@@ -40,6 +40,7 @@
 - 新增 Manifest：声明 CAMERA、RECORD_AUDIO 和 Launcher Activity。
 - 新增原生 MainActivity.kt：TextureView 预览、拍照、JPEG/RAW 切换、镜头切换、1080p60 带 AAC 录像、权限申请和 MediaStore 保存。
 - 新增 PhotoMediaStorePublisher.kt，将完成的 JPEG/DNG 照片发布到 Pictures/Hassle Kam；发布失败时保留应用私有源文件供恢复。
+- TextureView 销毁回调返回 false，Activity 在 Camera2 Session 关闭后再释放 SurfaceTexture，遵循 Android SurfaceTextureListener 的所有权约定。
 - 应用模块直接编译 prototype/ 共享源码。
 - GitHub Actions 已扩展为编译 app、运行 lint 并执行 app:assembleDebug。CI 不上传 APK Artifact。
 
