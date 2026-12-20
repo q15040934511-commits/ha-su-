@@ -54,7 +54,8 @@ class CameraVideoSession(
     private var listener: Listener? = null
     private var repeatingSequenceId = -1
     private var stopCompletion: (() -> Unit)? = null
-    private var closeCompletion: (() -> Unit)? = null
+    private val closeCallbacks = mutableListOf<() -> Unit>()
+    private var closeCompleted = false
     private var startRequested = false
     private var configurationPending = false
     private var closeRequested = false
@@ -89,7 +90,7 @@ class CameraVideoSession(
                             if (closeRequested) {
                                 try { session.close() } catch (_: Exception) {
                                     captureSession = null
-                                    finishCloseCallback()
+                                    finishCloseCallbacks()
                                 }
                                 return
                             }
@@ -109,14 +110,14 @@ class CameraVideoSession(
                                 session.close()
                             } catch (_: Exception) {
                                 if (captureSession === session) captureSession = null
-                                if (closeRequested) finishCloseCallback()
+                                if (closeRequested) finishCloseCallbacks()
                             }
                         }
 
                         override fun onClosed(session: CameraCaptureSession) {
                             if (captureSession === session) captureSession = null
                             if (isStopping) finishStopCallback()
-                            if (closeRequested) finishCloseCallback()
+                            if (closeRequested) finishCloseCallbacks()
                         }
                     }
                 )
@@ -127,7 +128,7 @@ class CameraVideoSession(
             } catch (t: Throwable) {
                 configurationPending = false
                 dispatchError(listener, "Unable to create recording camera session.", t)
-                if (closeRequested) finishCloseCallback()
+                if (closeRequested) finishCloseCallbacks()
             }
         }
     }
@@ -291,7 +292,7 @@ class CameraVideoSession(
                 } catch (_: Exception) {
                     captureSession = null
                     finishStopCallback()
-                    if (closeRequested) finishCloseCallback()
+                    if (closeRequested) finishCloseCallbacks()
                 }
             }
         }
@@ -305,44 +306,50 @@ class CameraVideoSession(
 
     fun close(onClosed: () -> Unit = {}) {
         cameraHandler.post {
-            if (closeRequested) {
-                if (closeCompletion == null) closeCompletion = onClosed
+            if (closeCompleted) {
+                callbackExecutor.execute(onClosed)
                 return@post
             }
-            closeRequested = true
-            closeCompletion = onClosed
 
-            // If createCaptureSession() is still configuring, onConfigured()
-            // will close the new session instead of starting its repeating request.
+            closeCallbacks += onClosed
+            if (closeRequested) return@post
+            closeRequested = true
+
+            // Closing the CameraCaptureSession itself cancels repeating work
+            // and is also safe when a repeating sequence already aborted.
+            // Waiting for another stopRepeating sequence callback here could
+            // otherwise leave error cleanup waiting forever.
             if (configurationPending) return@post
 
-            if (captureSession == null) {
-                finishCloseCallback()
+            val session = captureSession
+            if (session == null) {
+                finishCloseCallbacks()
                 return@post
             }
 
-            stopRepeating {
-                cameraHandler.post {
-                    val active = captureSession
-                    if (active == null) {
-                        finishCloseCallback()
-                    } else {
-                        try {
-                            active.close()
-                        } catch (_: Exception) {
-                            captureSession = null
-                            finishCloseCallback()
-                        }
-                    }
-                }
+            try {
+                session.close()
+            } catch (t: Throwable) {
+                dispatchError(
+                    listener,
+                    "Unable to close the recording camera session.",
+                    t
+                )
+                if (captureSession === session) captureSession = null
+                if (isStopping) finishStopCallback()
+                finishCloseCallbacks()
             }
         }
     }
 
-    private fun finishCloseCallback() {
-        val callback = closeCompletion ?: return
-        closeCompletion = null
-        callbackExecutor.execute(callback)
+    private fun finishCloseCallbacks() {
+        if (closeCompleted) return
+        closeCompleted = true
+        val callbacks = closeCallbacks.toList()
+        closeCallbacks.clear()
+        callbacks.forEach { callback ->
+            callbackExecutor.execute(callback)
+        }
     }
 
     private fun dispatchError(
