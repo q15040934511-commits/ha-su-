@@ -204,13 +204,9 @@ class CameraPhotoCapturePipeline private constructor(
             var dng: DngCreator? = null
             try {
                 dng = DngCreator(characteristics, result)
-                val exifOrientation = when (orientationDegrees) {
-                    90 -> android.media.ExifInterface.ORIENTATION_ROTATE_90
-                    180 -> android.media.ExifInterface.ORIENTATION_ROTATE_180
-                    270 -> android.media.ExifInterface.ORIENTATION_ROTATE_270
-                    else -> android.media.ExifInterface.ORIENTATION_NORMAL
-                }
-                dng.setOrientation(exifOrientation)
+                dng.setOrientation(
+                    CameraPhotoQualityPolicy.exifOrientationForDegrees(orientationDegrees)
+                )
                 file.outputStream().use { output ->
                     dng.writeImage(output, image)
                 }
