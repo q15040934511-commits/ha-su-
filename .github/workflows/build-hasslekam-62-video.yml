@@ -35,7 +35,7 @@ jobs:
       - name: Set up compatible Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.13"
+          gradle-version: "8.7"
 
       - name: Install APK build tools
         run: |
@@ -65,7 +65,7 @@ jobs:
           gradle -p video-patch :patch:assembleRelease --no-daemon
           CLASSES_JAR=$(find video-patch/patch/build/intermediates/aar_main_jar/release -name classes.jar | head -1)
           test -n "$CLASSES_JAR"
-          KOTLIN_STDLIB=$(find "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.3.0" -name '*.jar' | head -1)
+          KOTLIN_STDLIB=$(find "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/1.9.24" -name '*.jar' | head -1)
           test -n "$KOTLIN_STDLIB"
           mkdir -p /tmp/hk62/dex
           "$ANDROID_HOME/build-tools/34.0.0/d8" --release --min-api 29 --lib "$ANDROID_HOME/platforms/android-34/android.jar" --classpath "$KOTLIN_STDLIB" --output /tmp/hk62/dex "$CLASSES_JAR"
