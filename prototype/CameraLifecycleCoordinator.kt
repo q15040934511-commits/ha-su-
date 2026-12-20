@@ -267,6 +267,16 @@ class CameraLifecycleCoordinator(
                 return@post
             }
             if (photoFormat == format) return@post
+            val cameraInfo = characteristics ?: run {
+                dispatchError(listener, "Camera characteristics are unavailable.")
+                return@post
+            }
+            try {
+                CameraPhotoQualityPolicy.select(cameraInfo, format)
+            } catch (t: Throwable) {
+                dispatchError(listener, "The selected photo format is not supported by this camera.", t)
+                return@post
+            }
             setState(State.CONFIGURING_PHOTO)
             photoTransitionPending = true
             closePhotoResources {
