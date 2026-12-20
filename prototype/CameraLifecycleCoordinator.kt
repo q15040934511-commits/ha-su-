@@ -386,6 +386,7 @@ class CameraLifecycleCoordinator(
                     return@closePhotoResources
                 }
                 val controller = VideoRecordingController(
+                    context = contextOrApp,
                     cameraDevice = device,
                     characteristics = cameraInfo,
                     previewSurface = previewSurface,
