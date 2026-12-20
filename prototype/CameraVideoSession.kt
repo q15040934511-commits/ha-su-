@@ -149,7 +149,7 @@ class CameraVideoSession(
 
     private fun outputConfiguration(surface: Surface): OutputConfiguration {
         return OutputConfiguration(surface).also { output ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 output.setTimestampBase(OutputConfiguration.TIMESTAMP_BASE_SENSOR)
             }
             physicalCameraId?.let { id ->
