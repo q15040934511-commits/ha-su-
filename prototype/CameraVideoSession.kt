@@ -35,7 +35,8 @@ class CameraVideoSession(
     private val cameraHandler: Handler,
     private val callbackExecutor: Executor,
     private val physicalCameraId: String? = null,
-    private val targetFps: Int = fpsRange?.upper ?: 60
+    private val targetFps: Int = fpsRange?.upper ?: 60,
+    private val onRepeatingStarted: (() -> Unit)? = null
 ) {
     interface Listener {
         fun onStarted()
@@ -209,6 +210,9 @@ class CameraVideoSession(
                 cameraHandler
             )
             repeatingStarted = true
+            // Start microphone input on the camera handler immediately after
+            // the repeating request is accepted, before posting UI callbacks.
+            onRepeatingStarted?.invoke()
             callbackExecutor.execute {
                 listener?.onStarted()
             }
