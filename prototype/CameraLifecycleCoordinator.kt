@@ -352,6 +352,7 @@ class CameraLifecycleCoordinator(
                 finishClosedState()
                 return@post
             }
+            val openingWithoutDevice = state == State.OPENING && cameraDevice == null
             closeRequested = true
             setState(State.CLOSING)
 
@@ -370,7 +371,7 @@ class CameraLifecycleCoordinator(
                 }
                 return@post
             }
-            if (state == State.OPENING && cameraDevice == null) return@post
+            if (openingWithoutDevice) return@post
             finishCloseCamera()
         }
     }
