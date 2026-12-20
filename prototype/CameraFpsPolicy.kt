@@ -90,7 +90,9 @@ object CameraFpsPolicy {
             fpsRange == null -> "The camera does not advertise an AE range reaching 60 FPS."
             durationFps != null && durationFps < 59.0 ->
                 "Selected output size has a reported minimum frame duration below 60 FPS capability."
-            exact -> "Exact 60-60 AE range and output-size frame duration permit a 60 FPS request."
+            exact && durationFps == null ->
+                "Exact 60-60 AE range exists, but minimum frame duration is unknown; runtime measurement is required."
+            exact -> "Exact 60-60 AE range and reported output-size frame duration permit a 60 FPS request."
             else -> "A range reaching 60 exists, but it is not a fixed 60-60 guarantee."
         }
 
