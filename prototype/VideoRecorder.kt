@@ -99,9 +99,11 @@ class VideoRecorder(
         stopRequested.set(true)
         thread.join(timeoutMs)
         check(!thread.isAlive) { "Encoder drain timed out; output may be incomplete" }
-        workerError?.let { throw IOException("Video encoding failed", it) }
-        check(recordingFinished) { "Encoder did not finish the MP4 stream" }
+        val failure = workerError
+        val finished = recordingFinished
         releaseResources()
+        if (failure != null) throw IOException("Video encoding failed", failure)
+        check(finished) { "Encoder did not finish the MP4 stream" }
         check(outputFile.exists() && outputFile.length() > 0L) {
             "MP4 output was not created"
         }
@@ -159,8 +161,11 @@ class VideoRecorder(
     @Synchronized
     fun abort() {
         stopRequested.set(true)
-        try { worker?.join(3_000L) } catch (_: InterruptedException) {
+        try { worker?.join(15_000L) } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
+        }
+        check(worker?.isAlive != true) {
+            "Encoder worker is still active; refusing to release resources concurrently"
         }
         releaseResources()
     }
