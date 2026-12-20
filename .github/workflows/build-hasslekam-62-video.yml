@@ -94,7 +94,7 @@ jobs:
           if app is None:
               raise SystemExit("Missing application element")
           app.set(ns+"name","com.xpanmode.app.patch.VideoPatchApplication")
-          app.set(ns+"label","Hassle Kam 6.2 录像测试版")
+          app.set(ns+"label","Hassle Kam")
           # The original app is kept intact; only this side-by-side test build gets a new package id.
           for node in root.iter():
               name=node.get(ns+"name")
@@ -131,6 +131,42 @@ jobs:
           p.write_text(s)
           print("Added dedicated microphone permission callback without changing the original camera permission flow.")
           PY
+          python3 - "$MAIN" <<'PY'
+          import sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          s=p.read_text()
+          marker="VideoPatchApplication;->captureInstantFrame"
+          if marker in s:
+              raise SystemExit("Instant-frame capture hook already exists")
+          take_start=s.find(".method private final takePhoto()V")
+          if take_start < 0:
+              raise SystemExit("Could not locate original takePhoto() method")
+          take_end=s.find(".end method", take_start)
+          negative_call="invoke-virtual {v5, v7}, Landroid/widget/ImageView;->setColorFilter(Landroid/graphics/ColorFilter;)V"
+          negative_pos=s.find(negative_call, take_start, take_end)
+          if negative_pos < 0:
+              raise SystemExit("Could not locate original negative ColorFilter application")
+          line_end=s.find("\\n", negative_pos)
+          capture_hook="\\n    invoke-static {p0}, Lcom/xpanmode/app/patch/VideoPatchApplication;->captureInstantFrame(Landroid/app/Activity;)V"
+          s=s[:line_end]+capture_hook+s[line_end:]
+          shot_start=s.find(".method private static final onShot$lambda$111(")
+          if shot_start < 0:
+              raise SystemExit("Could not locate original photo-save callback")
+          shot_end=s.find(".end method", shot_start)
+          proc_call="Lcom/xpanmode/app/PhotoProcessor;->process("
+          proc_pos=s.find(proc_call, shot_start, shot_end)
+          if proc_pos < 0:
+              raise SystemExit("Could not locate PhotoProcessor.process() call")
+          result_pos=s.find("move-result-object v0", proc_pos, shot_end)
+          if result_pos < 0:
+              raise SystemExit("Could not locate PhotoProcessor saved result")
+          result_end=s.find("\\n", result_pos)
+          replace_hook="\\n    invoke-static {v7, v0}, Lcom/xpanmode/app/patch/VideoPatchApplication;->replaceInstantPhoto(Landroid/app/Activity;Ljava/lang/Object;)V"
+          s=s[:result_end]+replace_hook+s[result_end:]
+          p.write_text(s)
+          print("Connected the original negative-filter frame and replaced the same saved-photo URI after PhotoProcessor returns.")
+          PY
           apktool b /tmp/hk62/decoded -o /tmp/hk62/unsigned.apk
           cp /tmp/hk62/dex/classes.dex /tmp/classes4.dex
           (cd /tmp && zip -q /tmp/hk62/unsigned.apk classes4.dex)
@@ -152,13 +188,17 @@ jobs:
           - 原版主界面、CameraLayout、CameraController、拍照与照片处理代码及资源保留在原 APK 内。
           - 新增：原深色设置面板中的“拍摄模式（照片/录像）”，保留 6.2 原有界面与拍照流程。
           - 照片/录像选择器采用轻量滑动过渡；录像规格提供两档：默认 1080p60，或 4K30。
-          - 录像规格使用固定帧率范围并严格检查 Camera2 输出尺寸与 H.264 编码器能力；所选档位不可用时提示失败，不静默降级到其他分辨率或帧率。
-          - 普通拍照预览会请求固定 60fps（60–60）；实际持续帧率仍由相机输出组合、HAL 和设备热状态决定，必须真机测量。
+          - 1080p60 同时检测普通 Camera2 输出范围与设备公布的受限高帧率视频尺寸/FPS 组合；受限高帧率组合会走 createConstrainedHighSpeedCaptureSession、createHighSpeedRequestList 和 setRepeatingBurst，不静默降为 30fps。
+          - 普通预览请求优先使用固定 60fps，若设备只公布覆盖 60fps 的范围则使用该范围，并在录制中读取 SENSOR_TIMESTAMP 统计真实帧率。
+          - 新增 EIS 开关。普通录像会话在设备公开支持时于 Session 参数与录像请求中开启 EIS，并读取 CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE 验证；受限高帧率会话不会强行启用 EIS。
+          - 新增“显影瞬间捕获”设置：在原版 takePhoto() 应用 XpanFilter 反相 ColorFilter 后捕获 frozenBmp 的同一帧，PhotoProcessor 创建原照片 Uri 后覆盖该 Uri，因此相册只有一张瞬间图；替换失败则尝试恢复普通原片。
+          - 桌面显示名称为 Hassle Kam（删除末尾 CN，不增加测试版后缀）。
           - 录像准备/录制/停止状态显示在原快门按钮中央，不再添加顶部 REC 悬浮框或成功提示 Toast。
           - 4K30 录像使用固定 30fps 的 Camera2 录像请求；该录像会话中的实时预览帧率可能随相机会话降到 30fps，不能保证 4K30 录制时预览仍为 60fps。
           - 视频编码：H.264 + AAC；保存位置：Movies/Hassle Kam；首次录像需授予麦克风权限。
           - 测试包使用独立测试签名，不能覆盖原签名版本；原版不会被删除。
-          - 尚需真机验证：预览实际帧率、4K30/1080p60 实际录制、音画同步、镜头切换限制和长时间稳定性。
+          - 显影瞬间图片来自 TextureView 冻结帧，分辨率为预览帧尺寸，不等同于主摄全分辨率 JPEG；仍需真机检查 ColorFilter 捕获、方向、色彩及相册刷新。
+          - 尚需真机验证：实际 1080p60/4K30 编码帧率、EIS 状态和防抖效果、普通拍照与 Live Art、音画同步、镜头切换和长时间稳定性。
           EOF
 
       - name: Upload installable APK and report
