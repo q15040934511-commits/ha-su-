@@ -163,6 +163,7 @@ internal class AacAudioCapture(
     private fun captureLoop(onFailure: (Throwable) -> Unit) {
         val pcm = ByteArray(PCM_CHUNK_BYTES)
         var capturedFrames = 0L
+        var eosQueued = false
 
         try {
             while (!stopRequested.get()) {
@@ -190,6 +191,7 @@ internal class AacAudioCapture(
                             framesToPresentationTimeUs(capturedFrames),
                             MediaCodec.BUFFER_FLAG_END_OF_STREAM
                         )
+                        eosQueued = true
                         return
                     }
                     encoder.queueInputBuffer(
@@ -229,12 +231,14 @@ internal class AacAudioCapture(
             try { onFailure(t) } catch (_: Exception) {}
         } finally {
             try { audioRecord.stop() } catch (_: Exception) {}
-            try {
-                queueEndOfStream(capturedFrames)
-            } catch (t: Throwable) {
-                if (failure == null) {
-                    failure = t
-                    try { onFailure(t) } catch (_: Exception) {}
+            if (!eosQueued) {
+                try {
+                    queueEndOfStream(capturedFrames)
+                } catch (t: Throwable) {
+                    if (failure == null) {
+                        failure = t
+                        try { onFailure(t) } catch (_: Exception) {}
+                    }
                 }
             }
         }
