@@ -30,6 +30,7 @@ import android.util.Size
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
@@ -708,6 +709,22 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
 
             cameraHandler.postDelayed({
                 if (activity.isFinishing) return@postDelayed
+                if (profile.highSpeed) {
+                    val texture = readField(activity, "ui")?.let { invokeNoArg(it, "getTexture") } as? TextureView
+                    val surfaceTexture = texture?.surfaceTexture
+                    if (surfaceTexture == null) {
+                        Toast.makeText(activity, "高速录像预览 Surface 尚未准备好。", Toast.LENGTH_LONG).show()
+                        restoreOriginalPhotoCamera(activity)
+                        return@postDelayed
+                    }
+                    try {
+                        surfaceTexture.setDefaultBufferSize(profile.size.width, profile.size.height)
+                    } catch (t: Throwable) {
+                        Toast.makeText(activity, "无法切换高速预览尺寸：${t.message}", Toast.LENGTH_LONG).show()
+                        restoreOriginalPhotoCamera(activity)
+                        return@postDelayed
+                    }
+                }
                 val controller = VideoRecordingController(
                     context = activity,
                     cameraDevice = device,
