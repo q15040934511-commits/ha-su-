@@ -1,5 +1,6 @@
 package com.xpanmode.app.prototype
 
+import android.annotation.SuppressLint
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -84,6 +85,7 @@ class CameraLifecycleCoordinator(
      * Opens a Camera2 device and automatically creates the initial photo
      * session. Camera permission must already have been granted by the host.
      */
+    @SuppressLint("MissingPermission")
     fun open(
         id: String,
         format: CameraPhotoQualityPolicy.Format = CameraPhotoQualityPolicy.Format.JPEG,
