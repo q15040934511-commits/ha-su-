@@ -89,7 +89,6 @@ class VideoRecordingController(
                     orientationHint = orientationHint
                 )
                 val encoderSurface = videoRecorder.prepare()
-                videoRecorder.start()
 
                 val videoSession = CameraVideoSession(
                     cameraDevice = cameraDevice,
@@ -105,13 +104,14 @@ class VideoRecordingController(
 
                 synchronized(lock) {
                     if (state != State.PREPARING || disposed) {
-                        videoRecorder.abort()
                         videoSession.close()
+                        videoRecorder.abort()
                         return@execute
                     }
                     recorder = videoRecorder
                     cameraSession = videoSession
                 }
+                videoRecorder.start()
 
                 videoSession.start(object : CameraVideoSession.Listener {
                     override fun onStarted() {
@@ -148,13 +148,12 @@ class VideoRecordingController(
      * drains the remaining encoded samples, finalizes MP4 and returns the file.
      */
     fun stop(): Boolean {
-        val session: CameraVideoSession
-        val activeRecorder: VideoRecorder
-        synchronized(lock) {
+        val (session, activeRecorder) = synchronized(lock) {
             if (state != State.RECORDING) return false
-            session = cameraSession ?: return false
-            activeRecorder = recorder ?: return false
+            val currentSession = cameraSession ?: return false
+            val currentRecorder = recorder ?: return false
             state = State.STOPPING
+            currentSession to currentRecorder
         }
         notifyState(State.STOPPING)
 
@@ -177,7 +176,7 @@ class VideoRecordingController(
                         callbackExecutor.execute { target.onSaved(saved) }
                     }
                 } catch (t: Throwable) {
-                    fail("Unable to finalize the MP4 recording.", t)
+                    fail("Unable to finalize the MP4 recording.", t, allowStopping = true)
                 }
             }
         }
@@ -199,9 +198,15 @@ class VideoRecordingController(
         worker.shutdown()
     }
 
-    private fun fail(message: String, cause: Throwable?) {
+    private fun fail(
+        message: String,
+        cause: Throwable?,
+        allowStopping: Boolean = false
+    ) {
         val shouldClean = synchronized(lock) {
-            if (cleanupStarted || state == State.IDLE || disposed) {
+            if (cleanupStarted || state == State.IDLE || disposed ||
+                (state == State.STOPPING && !allowStopping)
+            ) {
                 false
             } else {
                 cleanupStarted = true
@@ -213,27 +218,22 @@ class VideoRecordingController(
 
         notifyState(State.ERROR)
         worker.execute {
-            val session: CameraVideoSession?
-            val activeRecorder: VideoRecorder?
-            val file: File?
-            synchronized(lock) {
-                session = cameraSession
-                activeRecorder = recorder
-                file = outputFile
+            val (session, activeRecorder, file) = synchronized(lock) {
+                Triple(cameraSession, recorder, outputFile)
             }
 
             try { session?.close() } catch (_: Exception) {}
             try { activeRecorder?.abort() } catch (_: Exception) {}
             try { file?.delete() } catch (_: Exception) {}
 
-            val target: Listener?
-            synchronized(lock) {
+            val target = synchronized(lock) {
+                val currentListener = listener
                 recorder = null
                 cameraSession = null
                 outputFile = null
-                listener.also { target = it }
                 state = State.IDLE
                 cleanupStarted = false
+                currentListener
             }
             notifyState(State.IDLE)
             if (target != null) {
