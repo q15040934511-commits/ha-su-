@@ -53,7 +53,10 @@ class CameraVideoSession(
     private var listener: Listener? = null
     private var repeatingSequenceId = -1
     private var stopCompletion: (() -> Unit)? = null
+    private var closeCompletion: (() -> Unit)? = null
     private var startRequested = false
+    private var configurationPending = false
+    private var closeRequested = false
     private var isStopping = false
 
     fun start(listener: Listener) {
@@ -80,29 +83,43 @@ class CameraVideoSession(
                     cameraExecutor,
                     object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(session: CameraCaptureSession) {
+                            configurationPending = false
                             captureSession = session
+                            if (closeRequested) {
+                                try { session.close() } catch (_: Exception) {
+                                    captureSession = null
+                                    finishCloseCallback()
+                                }
+                                return
+                            }
                             startRepeating(session)
                         }
 
                         override fun onConfigureFailed(session: CameraCaptureSession) {
+                            configurationPending = false
                             try { session.close() } catch (_: Exception) {}
                             dispatchError(
                                 listener,
                                 "Camera2 could not configure Preview + Encoder outputs."
                             )
+                            if (closeRequested) finishCloseCallback()
                         }
 
                         override fun onClosed(session: CameraCaptureSession) {
                             if (captureSession === session) captureSession = null
                             if (isStopping) finishStopCallback()
+                            if (closeRequested) finishCloseCallback()
                         }
                     }
                 )
 
                 applySessionParameters(config)
+                configurationPending = true
                 cameraDevice.createCaptureSession(config)
             } catch (t: Throwable) {
+                configurationPending = false
                 dispatchError(listener, "Unable to create recording camera session.", t)
+                if (closeRequested) finishCloseCallback()
             }
         }
     }
@@ -231,12 +248,17 @@ class CameraVideoSession(
     fun stopRepeating(onStopped: () -> Unit) {
         cameraHandler.post {
             val session = captureSession
-            if (session == null) {
-                callbackExecutor.execute(onStopped)
-                return@post
-            }
             if (stopCompletion != null) {
                 dispatchError(listener, "A stop operation is already pending.")
+                return@post
+            }
+            if (session == null) {
+                if (!configurationPending) callbackExecutor.execute(onStopped)
+                else dispatchError(listener, "Cannot stop before the recording session is configured.")
+                return@post
+            }
+            if (isStopping) {
+                callbackExecutor.execute(onStopped)
                 return@post
             }
 
@@ -258,14 +280,46 @@ class CameraVideoSession(
         callbackExecutor.execute(callback)
     }
 
-    fun close() {
+    fun close(onClosed: () -> Unit = {}) {
         cameraHandler.post {
-            val session = captureSession
-            captureSession = null
-            isStopping = true
-            try { session?.close() } catch (_: Exception) {}
-            finishStopCallback()
+            if (closeRequested) {
+                if (closeCompletion == null) closeCompletion = onClosed
+                return@post
+            }
+            closeRequested = true
+            closeCompletion = onClosed
+
+            // If createCaptureSession() is still configuring, onConfigured()
+            // will close the new session instead of starting its repeating request.
+            if (configurationPending) return@post
+
+            if (captureSession == null) {
+                finishCloseCallback()
+                return@post
+            }
+
+            stopRepeating {
+                cameraHandler.post {
+                    val active = captureSession
+                    if (active == null) {
+                        finishCloseCallback()
+                    } else {
+                        try {
+                            active.close()
+                        } catch (_: Exception) {
+                            captureSession = null
+                            finishCloseCallback()
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    private fun finishCloseCallback() {
+        val callback = closeCompletion ?: return
+        closeCompletion = null
+        callbackExecutor.execute(callback)
     }
 
     private fun dispatchError(
