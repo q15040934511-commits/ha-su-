@@ -1,7 +1,7 @@
 package com.xpanmode.app.prototype
 
 import android.media.MediaCodec
-import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.view.Surface
@@ -64,7 +64,12 @@ class VideoRecorder(
         require(orientationHint in listOf(0, 90, 180, 270)) {
             "orientationHint must be 0, 90, 180, or 270"
         }
-        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        val codecName = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            .findEncoderForFormat(format)
+            ?: throw IOException(
+                "No AVC encoder advertises ${width}x${height} at ${fps} FPS."
+            )
+        val encoder = MediaCodec.createByCodecName(codecName)
         var createdSurface: Surface? = null
         var createdMuxer: MediaMuxer? = null
         try {
@@ -110,8 +115,14 @@ class VideoRecorder(
         val failure = workerError
         val finished = recordingFinished
         releaseResources()
-        if (failure != null) throw IOException("Video encoding failed", failure)
-        check(finished) { "Encoder did not finish the MP4 stream" }
+        if (failure != null) {
+            outputFile.delete()
+            throw IOException("Video encoding failed", failure)
+        }
+        if (!finished) {
+            outputFile.delete()
+            throw IOException("Encoder did not finish the MP4 stream")
+        }
         check(outputFile.exists() && outputFile.length() > 0L) {
             "MP4 output was not created"
         }
@@ -145,7 +156,9 @@ class VideoRecorder(
                     index >= 0 -> {
                         val buffer = encoder.getOutputBuffer(index)
                             ?: error("Encoder returned a null output buffer")
-                        if (info.size > 0) {
+                        val isCodecConfig =
+                            (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                        if (info.size > 0 && !isCodecConfig) {
                             check(muxerStarted) { "Encoded data arrived before muxer start" }
                             buffer.position(info.offset)
                             buffer.limit(info.offset + info.size)
