@@ -2,6 +2,8 @@ package com.xpanmode.app.prototype
 
 import android.content.Context
 import android.hardware.camera2.CameraMetadata
+import android.os.Build
+import android.os.SystemClock
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -29,6 +31,8 @@ class VideoRecorder(
     private val iFrameIntervalSeconds: Int = 2,
     private val orientationHint: Int = 0,
     private val cameraTimestampSource: Int = CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN,
+    private val useSensorTimestampBase: Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
     private val onAudioError: (Throwable) -> Unit = {}
 ) {
     private data class PendingSample(
@@ -116,7 +120,8 @@ class VideoRecorder(
             createdVideoCodec = MediaCodec.createByCodecName(codecName)
             createdAudioCapture = AacAudioCapture(
                 context = context,
-                cameraTimestampSource = cameraTimestampSource
+                cameraTimestampSource = cameraTimestampSource,
+                useSensorTimestampBase = useSensorTimestampBase
             )
             createdVideoCodec.configure(
                 format,
@@ -194,7 +199,19 @@ class VideoRecorder(
     fun setFirstCameraCaptureTimestampNs(timestampNs: Long) {
         require(timestampNs > 0L) { "Camera sensor timestamp must be positive." }
         if (firstCameraCaptureTimestampNs == null) {
-            firstCameraCaptureTimestampNs = timestampNs
+            val alignedTimestampNs = if (
+                !useSensorTimestampBase &&
+                cameraTimestampSource == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+            ) {
+                AacTimestampPolicy.realtimeToMonotonicTimestampNs(
+                    realtimeTimestampNs = timestampNs,
+                    realtimeNowNs = SystemClock.elapsedRealtimeNanos(),
+                    monotonicNowNs = SystemClock.uptimeMillis() * 1_000_000L
+                )
+            } else {
+                timestampNs
+            }
+            firstCameraCaptureTimestampNs = alignedTimestampNs
         }
     }
 
