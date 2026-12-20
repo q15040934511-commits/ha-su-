@@ -209,9 +209,14 @@ jobs:
           - 原版主界面、CameraLayout、CameraController、拍照与照片处理代码及资源保留在原 APK 内。
           - 新增：原深色设置面板中的“拍摄模式（照片/录像）”，保留 6.2 原有界面与拍照流程。
           - 照片/录像选择器采用轻量滑动过渡；录像规格提供两档：默认 1080p60，或 4K30。
-          - 1080p60 同时检测普通 Camera2 输出范围与设备公布的受限高帧率视频尺寸/FPS 组合；受限高帧率组合会走 createConstrainedHighSpeedCaptureSession、createHighSpeedRequestList 和 setRepeatingBurst，不静默降为 30fps。
-          - 普通预览请求优先使用固定 60fps，若设备只公布覆盖 60fps 的范围则使用该范围，并在录制中读取 SENSOR_TIMESTAMP 统计真实帧率。
-          - 新增 EIS 开关。普通录像会话在设备公开支持时于 Session 参数与录像请求中开启 EIS，并读取 CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE 验证；受限高帧率会话不会强行启用 EIS。
+          - 1080p60 仅接受 Camera2 正常录像 AE 范围 [60,60]；不接受 [30,60]，也不把受限 high-speed Session 当成普通可控录像的替代。
+          - 4K30 优先使用 [30,30]；若设备未公开固定 30，则只允许上限恰好为 30 的范围（例如 [15,30]），拒绝 [30,60]。
+          - 帧率配置同时检查 SurfaceTexture 预览输出尺寸/最短帧间隔，以及 MediaCodec 编码输出尺寸/最短帧间隔；选中预览尺寸后，在建立录像 Session 前设置 TextureView 的 SurfaceTexture 缓冲尺寸。
+          - 录像 request 会复用原版 CameraController.applyCommon() 与 applyZoom() 的控制状态；原 updatePreview() 的 Smali hook 在原照片 Session 关闭后把 UI 控制变化转发到当前录像 repeating request。
+          - 变焦、EV、手动快门/ISO、WB、AF/AE 测光区域使用原版状态写入；非手动 AF 在录像 request 中优先使用 CONTINUOUS_VIDEO。
+          - 录像闪光灯规则：原模式 0（OFF）和 1（PHOTO AUTO/单次 pulse）都映射到视频 OFF；只有原模式 2 且设备声明有闪光灯时映射到 FLASH_MODE_TORCH。
+          - 编码器实际写入 MP4 的视频样本数量、首末 PTS、平均有效 FPS、P50/P95 间隔和大间隔计数会独立统计；录制结束提示分别显示 Camera2 SENSOR_TIMESTAMP 帧率与 MP4 编码帧率。
+          - 新增 EIS 开关。普通录像会话在设备公开支持时于 Session 参数与录像请求中开启 EIS，并读取 CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE 验证；EIS 的实际防抖画面效果仍需真机验证。
           - 新增“显影瞬间捕获”设置：在原版 takePhoto() 应用 XpanFilter 反相 ColorFilter 后捕获 frozenBmp 的同一帧，PhotoProcessor 创建原照片 Uri 后覆盖该 Uri，因此相册只有一张瞬间图；替换失败则尝试恢复普通原片。
           - 桌面显示名称为 Hassle Kam（删除末尾 CN，不增加测试版后缀）。
           - 录像准备/录制/停止状态显示在原快门按钮中央，不再添加顶部 REC 悬浮框或成功提示 Toast。
@@ -219,7 +224,7 @@ jobs:
           - 视频编码：H.264 + AAC；保存位置：Movies/Hassle Kam；首次录像需授予麦克风权限。
           - 测试包使用独立测试签名，不能覆盖原签名版本；原版不会被删除。
           - 显影瞬间图片来自 TextureView 冻结帧，分辨率为预览帧尺寸，不等同于主摄全分辨率 JPEG；仍需真机检查 ColorFilter 捕获、方向、色彩及相册刷新。
-          - 尚需真机验证：实际 1080p60/4K30 编码帧率、EIS 状态和防抖效果、普通拍照与 Live Art、音画同步、镜头切换和长时间稳定性。
+          - 尚需真机验证：录像期间变焦/EV/手动曝光/对焦/WB、OFF/AUTO/TORCH 状态与闪光灯切换、1080p60 与 4K30 的实际 MP4 帧率、EIS 状态和画面防抖效果、触屏对焦触发、音画同步、前后镜头与长时间稳定性。
           EOF
 
       - name: Upload installable APK and report
