@@ -95,3 +95,64 @@
 - 上游仓库没有发现 LICENSE 文件；未取得明确授权前，不复制上游完整源文件。
 - 当前代码原型没有完成 Gradle 编译、Lint、设备安装或真机测试。
 - Camera2 预览 60 FPS 与录像多 Surface 组合必须在 iQOO Z9 实测；理论参数不等于硬件保证。
+
+
+## 2026-12-20：独立会话实现、录像生命周期修正与 Kotlin 编译验收
+
+### 这轮完成的独立代码
+- `CameraPhotoPreviewSession.kt`：独立拍照预览 Session，配置 Preview 与 JPEG / RAW 输出，设置可用的 AE FPS range，并从 CaptureResult 时间戳统计帧率。
+- `CameraVideoSession.kt`：独立录像 Session，输出到预览 Surface 与 MediaCodec 编码器 Surface；使用 TEMPLATE_RECORD 和适用的 FPS 请求。
+- `CameraPreviewFpsMonitor.kt`：用 SENSOR_TIMESTAMP 计算相机实际帧率、P50 / P95 帧间隔和长间隔计数；不是按 UI 刷新次数计数。
+- `CameraSessionSupportProbe.kt`：使用 CameraDevice.isSessionConfigurationSupported() 预检 Preview / JPEG / RAW / Encoder 输出组合是否被 Camera2 接受。
+- `Camera2Diagnostics.kt`：导出目标手机 Camera2 能力，包括镜头、AE FPS ranges、Session Keys、预览/JPEG/RAW 输出尺寸与帧间隔、AVC 编码器规格。
+- `VideoRecordingController.kt`：统一协调录像开始、停止、编码 EOS、Camera2 Session 关闭与资源释放。
+- `VideoMediaStorePublisher.kt`：把完整 MP4 保存到 Movies/Hassle Kam。
+- `VideoRecorder.kt`：选择匹配的 AVC 编码器，通过 MediaCodec input Surface 编码并用 MediaMuxer 封装 MP4；当前无 AAC 音轨。
+
+### 本轮重要生命周期修正
+发现并修正了一个会影响录像文件与 Surface 安全性的顺序问题：
+1. 停止 Camera2 repeating request。
+2. 等待 Camera2 重复请求序列完成 / 中止。
+3. 给 MediaCodec 发送 EOS，并排空全部编码输出。
+4. 完成 MP4 封装，但暂不释放编码器 Surface。
+5. 等待 CameraCaptureSession 的 `onClosed()`。
+6. 最后释放 encoder Surface / codec / muxer，再通知录像保存完成。
+
+因此 `VideoRecorder.stop()` 负责结束视频流并完成 MP4，`releaseAfterSessionClosed()` 负责在 Camera2 会话关闭后释放 Surface。异常路径由控制器先关闭会话，再 abort 编码器。启动 repeating request 失败时保留 Session 引用，让统一清理逻辑等待关闭回调。
+
+### 独立编译检查工程
+新增：
+- `settings.gradle.kts`
+- `build.gradle.kts`
+- `gradle.properties`
+- `prototype-compile/build.gradle.kts`
+- `prototype-compile/src/main/AndroidManifest.xml`
+- `.github/workflows/prototype-compile.yml`
+
+构建环境：JDK 17、Android API 36、Android Gradle Plugin 8.13.0、Kotlin Gradle Plugin 2.3.0、Gradle 8.13。
+
+CI 只运行 `:prototype-compile:compileDebugKotlin`，没有执行 `assembleDebug`、APK 或 AAB 打包。
+
+### CI 交叉验证记录
+- 早期运行失败一：Android SDK 安装动作与当时选用的 API 37 配置不匹配；切换到 setup-android v4 和 API 36。
+- 早期运行失败二：Kotlin 2.3 不再允许旧的 `kotlinOptions.jvmTarget` DSL；改用 `kotlin.compilerOptions.jvmTarget`。
+- 修正后运行：GitHub Actions run `50607602784`，提交 `e7140b56d05f5e6f329922bb27c88b1d5f3f74dc`，`:prototype-compile:compileDebugKotlin` 成功。
+- 资源生命周期修正后最新运行：GitHub Actions run `50607925369`，head commit `ea2b2540866c88ecf594a1419ec34eba01ef6cb0`，`:prototype-compile:compileDebugKotlin` 成功，日志显示 `BUILD SUCCESSFUL in 31s`。
+- 最新通过的运行包含 VideoRecorder / VideoRecordingController / CameraVideoSession 的 Surface 释放顺序修正。没有执行 APK 打包。
+
+### 当前准确状态
+已经完成：
+- 独立 Kotlin Camera2 / MediaCodec 模块。
+- 主要录像 Session 生命周期与资源释放顺序。
+- 私人研究仓库的编译检查工程。
+- GitHub Actions Kotlin 源码编译通过。
+
+仍未完成：
+- 将代码合并进与用户 6.2 APK 精确匹配、且拥有合法修改权的完整工程。
+- Android Lint、单元测试和静态分析。
+- 在 iQOO Z9 上运行 Camera2Diagnostics 并读取真实相机能力。
+- 真机 60 FPS 预览测量、1080p60 连续录像、MP4 播放 / 时长 / 帧数验证。
+- AAC 音轨、录像中拍照、视频实时 LUT / 防抖。
+- RAW / DNG 完整性和照片 / 录像多输出组合的实机验证。
+
+**编译成功只证明 Kotlin 原型能通过 Android Kotlin 编译；不证明它已集成进原相机，也不证明目标手机真实达到 60 FPS。**
