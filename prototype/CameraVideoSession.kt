@@ -98,12 +98,19 @@ class CameraVideoSession(
 
                         override fun onConfigureFailed(session: CameraCaptureSession) {
                             configurationPending = false
-                            try { session.close() } catch (_: Exception) {}
+                            captureSession = session
                             dispatchError(
                                 listener,
                                 "Camera2 could not configure Preview + Encoder outputs."
                             )
-                            if (closeRequested) finishCloseCallback()
+                            // Do not complete close here. The controller must
+                            // wait for onClosed() before releasing encoderSurface.
+                            try {
+                                session.close()
+                            } catch (_: Exception) {
+                                if (captureSession === session) captureSession = null
+                                if (closeRequested) finishCloseCallback()
+                            }
                         }
 
                         override fun onClosed(session: CameraCaptureSession) {
