@@ -50,6 +50,18 @@
 - AacTimestampPolicyTest.kt：2 项 AAC PCM 时间戳换算测试。
 - 当前纯 JVM 测试共 9 项。
 
+## 最新自动构建结果
+
+- GitHub Actions：`50613196675`
+- 通过的代码提交：`426e11caab64a4cf2d9250efdaad1b5313521960`
+- Kotlin 共享源码与 Android app 编译：成功。
+- 9 项 JVM 单元测试：成功。
+- prototype-compile 与 app Android Lint：成功。
+- app:assembleDebug：成功，CI 已实际组装 Debug APK。
+- 工作流没有上传 APK Artifact；因此本次结果证明应用工程可构建，不代表已经发布可下载 APK。
+- 当前 main 在该代码提交之后只有审计/说明文档更新，没有再修改应用源码。
+- [查看成功的完整 CI 运行](https://github.com/q15040934511-commits/ha-su-/actions/runs/50613196675)。
+
 ## 已知边界
 
 - AAC 与视频轨道已有源码时间线对齐策略，但没有 iQOO Z9 实测音画偏差，不能宣称已经证明无漂移。
