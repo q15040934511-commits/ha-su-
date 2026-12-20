@@ -7,7 +7,6 @@ import android.hardware.camera2.params.StreamConfigurationMap
 import android.util.Range
 import android.util.Size
 import kotlin.math.abs
-import kotlin.math.max
 
 /**
  * Selects a preview stream using both AE FPS ranges and the minimum frame
