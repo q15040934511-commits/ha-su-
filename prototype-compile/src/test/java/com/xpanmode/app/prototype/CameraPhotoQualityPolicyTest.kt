@@ -26,6 +26,38 @@ class CameraPhotoQualityPolicyTest {
     }
 
     @Test
+    fun computesBackCameraOrientation() {
+        assertEquals(
+            0,
+            CameraPhotoQualityPolicy.computeCaptureOrientation(
+                sensorOrientationDegrees = 90,
+                deviceOrientationDegrees = 90,
+                frontFacing = false
+            )
+        )
+        assertEquals(
+            270,
+            CameraPhotoQualityPolicy.computeCaptureOrientation(
+                sensorOrientationDegrees = 90,
+                deviceOrientationDegrees = 180,
+                frontFacing = false
+            )
+        )
+    }
+
+    @Test
+    fun computesFrontCameraOrientation() {
+        assertEquals(
+            0,
+            CameraPhotoQualityPolicy.computeCaptureOrientation(
+                sensorOrientationDegrees = 270,
+                deviceOrientationDegrees = 90,
+                frontFacing = true
+            )
+        )
+    }
+
+    @Test
     fun rejectsUnsupportedOrientation() {
         try {
             CameraPhotoQualityPolicy.exifOrientationForDegrees(45)
