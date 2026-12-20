@@ -23,7 +23,7 @@ object CameraFpsPolicy {
     )
 
     data class Selection(
-        val size: Size,
+        val size: Size?,
         val fpsRange: Range<Int>?,
         val exact60RangeAvailable: Boolean,
         val estimatedMaxFps: Double?,
@@ -184,7 +184,7 @@ object CameraFpsPolicy {
     }
 
     private fun fallback(reason: String) = Selection(
-        size = Size(1280, 720),
+        size = null,
         fpsRange = null,
         exact60RangeAvailable = false,
         estimatedMaxFps = null,
