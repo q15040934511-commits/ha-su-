@@ -48,6 +48,9 @@ class CameraPhotoCapturePipeline private constructor(
     private var pendingRawImage: Image? = null
     private var pendingOrientationDegrees = 0
     private var outputFileReserved = false
+    private var pendingIoTasks = 0
+    private var readerCloseStarted = false
+    private val closeCallbacks = mutableListOf<() -> Unit>()
 
     init {
         imageReader.setOnImageAvailableListener({ reader ->
@@ -165,27 +168,44 @@ class CameraPhotoCapturePipeline private constructor(
             CameraPhotoQualityPolicy.Format.JPEG -> {
                 val file = outputFile
                 val target = activeListener
-                clearPendingCapture()
+                val reserved = outputFileReserved
                 if (file == null || target == null) {
                     image.close()
+                    failCapture("Photo capture state was lost before saving.")
                     return
                 }
-                ioExecutor.execute {
-                    try {
-                        val plane = image.planes.firstOrNull()
-                            ?: throw IOException("JPEG image has no data plane.")
-                        val buffer = plane.buffer
-                        val bytes = ByteArray(buffer.remaining())
-                        buffer.get(bytes)
-                        if (bytes.isEmpty()) throw IOException("Camera2 returned an empty JPEG.")
-                        file.outputStream().use { it.write(bytes) }
-                        dispatchSaved(target, file)
-                    } catch (t: Throwable) {
-                        try { file.delete() } catch (_: Exception) {}
-                        dispatchError(target, "Unable to save the JPEG photo.", t)
-                    } finally {
-                        image.close()
+
+                val bytes = try {
+                    val plane = image.planes.firstOrNull()
+                        ?: throw IOException("JPEG image has no data plane.")
+                    val buffer = plane.buffer
+                    ByteArray(buffer.remaining()).also { buffer.get(it) }
+                } catch (t: Throwable) {
+                    image.close()
+                    failCapture("Unable to read the captured JPEG image.", t)
+                    return
+                }
+                image.close()
+                clearPendingCapture()
+
+                try {
+                    executeIoTask {
+                        try {
+                            if (bytes.isEmpty()) throw IOException("Camera2 returned an empty JPEG.")
+                            file.outputStream().use { it.write(bytes) }
+                            dispatchSaved(target, file)
+                        } catch (t: Throwable) {
+                            if (reserved) {
+                                try { file.delete() } catch (_: Exception) {}
+                            }
+                            dispatchError(target, "Unable to save the JPEG photo.", t)
+                        }
                     }
+                } catch (t: Throwable) {
+                    if (reserved) {
+                        try { file.delete() } catch (_: Exception) {}
+                    }
+                    dispatchError(target, "Unable to schedule JPEG file writing.", t)
                 }
             }
             CameraPhotoQualityPolicy.Format.RAW_DNG -> {
@@ -202,28 +222,39 @@ class CameraPhotoCapturePipeline private constructor(
         val file = outputFile ?: return
         val target = activeListener ?: return
         val orientationDegrees = pendingOrientationDegrees
+        val reserved = outputFileReserved
         pendingRawImage = null
         pendingRawResult = null
         clearPendingCapture()
 
-        ioExecutor.execute {
-            var dng: DngCreator? = null
-            try {
-                dng = DngCreator(characteristics, result)
-                dng.setOrientation(
-                    CameraPhotoQualityPolicy.exifOrientationForDegrees(orientationDegrees)
-                )
-                file.outputStream().use { output ->
-                    dng.writeImage(output, image)
+        try {
+            executeIoTask {
+                var dng: DngCreator? = null
+                try {
+                    dng = DngCreator(characteristics, result)
+                    dng.setOrientation(
+                        CameraPhotoQualityPolicy.exifOrientationForDegrees(orientationDegrees)
+                    )
+                    file.outputStream().use { output ->
+                        dng.writeImage(output, image)
+                    }
+                    dispatchSaved(target, file)
+                } catch (t: Throwable) {
+                    if (reserved) {
+                        try { file.delete() } catch (_: Exception) {}
+                    }
+                    dispatchError(target, "Unable to save the RAW photo as DNG.", t)
+                } finally {
+                    try { dng?.close() } catch (_: Exception) {}
+                    image.close()
                 }
-                dispatchSaved(target, file)
-            } catch (t: Throwable) {
-                try { file.delete() } catch (_: Exception) {}
-                dispatchError(target, "Unable to save the RAW photo as DNG.", t)
-            } finally {
-                try { dng?.close() } catch (_: Exception) {}
-                image.close()
             }
+        } catch (t: Throwable) {
+            image.close()
+            if (reserved) {
+                try { file.delete() } catch (_: Exception) {}
+            }
+            dispatchError(target, "Unable to schedule RAW/DNG writing.", t)
         }
     }
 
@@ -251,10 +282,13 @@ class CameraPhotoCapturePipeline private constructor(
 
     fun close(onClosed: () -> Unit = {}) {
         cameraHandler.post {
-            if (closed) {
+            if (readerCloseStarted) {
                 callbackExecutor.execute(onClosed)
                 return@post
             }
+            closeCallbacks += onClosed
+            if (closed) return@post
+
             closed = true
             imageReader.setOnImageAvailableListener(null, null)
             pendingRawImage?.close()
@@ -271,8 +305,37 @@ class CameraPhotoCapturePipeline private constructor(
                     try { file.delete() } catch (_: Exception) {}
                 }
             }
-            try { imageReader.close() } catch (_: Exception) {}
-            callbackExecutor.execute(onClosed)
+            finishCloseIfReady()
+        }
+    }
+
+    private fun executeIoTask(task: () -> Unit) {
+        pendingIoTasks += 1
+        try {
+            ioExecutor.execute {
+                try {
+                    task()
+                } finally {
+                    cameraHandler.post {
+                        pendingIoTasks = (pendingIoTasks - 1).coerceAtLeast(0)
+                        finishCloseIfReady()
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            pendingIoTasks = (pendingIoTasks - 1).coerceAtLeast(0)
+            throw t
+        }
+    }
+
+    private fun finishCloseIfReady() {
+        if (!closed || pendingIoTasks > 0 || readerCloseStarted) return
+        readerCloseStarted = true
+        try { imageReader.close() } catch (_: Exception) {}
+        val callbacks = closeCallbacks.toList()
+        closeCallbacks.clear()
+        callbacks.forEach { callback ->
+            callbackExecutor.execute(callback)
         }
     }
 
