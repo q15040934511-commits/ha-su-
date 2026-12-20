@@ -70,7 +70,7 @@
 ## 4. FadCam
 
 - 仓库：https://github.com/anonfaded/FadCam
-- 固定参考 commit：73804ba37395fd4bc7d714f85f394ee7339c1d17（2026-12-08）。
+- 检查来源：GitHub 默认分支 master 的仓库树及下列能力模块源码；本次不把可变分支误写成固定 commit。
 - 代码专门拆出 FrameRateHelper、HighSpeedCaptureHelper、ZoomCapabilities 和 CameraXFrameRateUtil 等能力模块；体现出帧率枚举、high-speed size、变焦能力和设备厂商差异应该各自建模。
 - 借鉴：独立 capability helper、显式设备诊断和单元测试结构。
 - 不照搬的做法：某些 helper 会把 upper>=target 的范围当成“支持目标 FPS”，或在找不到 exact range 时选择最接近范围；对本项目要求的“固定 60fps”来说过于宽松，因此本分支明确要求 exact [60,60]。部分 vendor-specific frame rate hardcode 也不能当作真实 Camera2 capability。
