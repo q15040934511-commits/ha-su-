@@ -38,6 +38,18 @@ class AacTimestampPolicyTest {
     }
 
     @Test
+    fun convertsRealtimeCameraTimestampToMonotonicClock() {
+        assertEquals(
+            9_955_000_000L,
+            AacTimestampPolicy.realtimeToMonotonicTimestampNs(
+                realtimeTimestampNs = 10_005_000_000L,
+                realtimeNowNs = 20_000_000_000L,
+                monotonicNowNs = 19_950_000_000L
+            )
+        )
+    }
+
+    @Test
     fun rejectsInvalidAudioTimelineInput() {
         try {
             AacTimestampPolicy.pcmFramesToPresentationTimeUs(-1L, 48_000)
