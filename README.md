@@ -12,11 +12,11 @@
 
 ## 关键边界
 
-“上游代码”指原相机作者公开的项目仓库，不代表用户手中的 6.2 APK 有完整、逐版本对应的公开源码。当前公开代码快照与 6.2 APK 的对应关系未证实，且未发现明确的 LICENSE 文件。
+“上游代码”指原相机作者公开出来的项目代码，不代表用户手中的 6.2 APK 有完整、逐版本对应的公开源码。当前公开代码快照与 6.2 APK 的对应关系未证实，且未发现明确的 LICENSE 文件。
 
 本仓库中的改造模块由本研究独立编写，依据 Android 官方 Camera2 / MediaCodec / MediaMuxer / MediaStore API 和对目标应用行为的分析；不把上游完整源码复制进来。
 
-当前仓库是研究代码区，不是完整 Android Studio 工程。代码尚未完成 Gradle 编译或目标机真机测试，不能称为可直接安装的成品。
+当前仓库保存独立 Kotlin 改造模块，不是完整 Android Studio 相机工程。代码已通过 GitHub Actions 的 Kotlin 编译任务，但尚未合并到原相机 6.2 APK 对应的完整工程，也未进行 iQOO Z9 真机验收。没有打包 APK。
 
 ## 文件导航
 
@@ -33,17 +33,24 @@
 - [CameraPreviewFpsMonitor.kt](prototype/CameraPreviewFpsMonitor.kt)：从 SENSOR_TIMESTAMP 测量真实相机帧率。
 - [CameraPhotoPreviewSession.kt](prototype/CameraPhotoPreviewSession.kt)：拍照状态下的预览 Session，可同时配置 JPEG / RAW 输出。
 - [CameraVideoSession.kt](prototype/CameraVideoSession.kt)：预览 Surface + 编码器 Surface 的 Camera2 录像 Session。
+- [CameraSessionSupportProbe.kt](prototype/CameraSessionSupportProbe.kt)：预检 Camera2 是否接受指定的多 Surface 输出组合。
 - [VideoEncoderCapabilities.kt](prototype/VideoEncoderCapabilities.kt)：查询 AVC 编码器尺寸 / 帧率能力。
 - [VideoRecorder.kt](prototype/VideoRecorder.kt)：MediaCodec Surface 输入、H.264 编码和 MP4 封装（当前无音轨）。
-- [VideoRecordingController.kt](prototype/VideoRecordingController.kt)：协调录像启动、停止、EOS 排空和资源释放。
+- [VideoRecordingController.kt](prototype/VideoRecordingController.kt)：协调录像启动、停止、EOS 排空、相机会话关闭和资源释放。
 - [VideoMediaStorePublisher.kt](prototype/VideoMediaStorePublisher.kt)：将已经完成的 MP4 发布到 Movies/Hassle Kam。
 - [Camera2Diagnostics.kt](prototype/Camera2Diagnostics.kt)：在目标手机生成 Camera2 / 编码器能力报告。
 
+### 编译检查工程（不打 APK）
+- `prototype-compile/`：独立 Android Library 编译壳，只引用 `prototype/` 中的 Kotlin 文件。
+- [编译工作流](.github/workflows/prototype-compile.yml)：只执行 `:prototype-compile:compileDebugKotlin`，不执行 assemble / APK 打包。
+
 ## 当前状态
 
-已完成：核心 Kotlin 模块原型、主要生命周期和资源释放逻辑、Camera2 诊断报告、MediaStore MP4 保存模块、集成说明与研究日志。
+<badge>已通过 Kotlin 编译</badge>
 
-未完成：把模块集成进用户持有的 6.2 精确版本工程、编译 / Lint、目标手机能力报告、真机 60 FPS 测量、实际录像播放验证、AAC 音轨、实时 LUT 和多输出组合测试。
+- 已完成：独立 Camera2 预览 / 录像 Session 原型、帧率监测、编码器规格检查、MP4 保存、设备诊断、相机会话生命周期修正。
+- 已验证：GitHub Actions 在提交 `ea2b2540866c88ecf594a1419ec34eba01ef6cb0` 上完成 `:prototype-compile:compileDebugKotlin`，结果为 `BUILD SUCCESSFUL`。本次只编译 Kotlin 源码，没有打包 APK。
+- 未完成：合并到与用户 6.2 APK 对应且可合法修改的完整相机工程、Android Lint、iQOO Z9 Camera2 能力报告、真机 60 FPS 测量、1080p60 长时间录像、MP4 播放验证、AAC 音轨、实时 LUT 和多输出组合测试。
 
 ## 跨对话续接规则
 
