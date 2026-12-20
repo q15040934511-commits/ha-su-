@@ -1,6 +1,8 @@
 package com.xpanmode.app.prototype
 
 import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession
+import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraMetadata
@@ -12,6 +14,7 @@ import android.hardware.camera2.params.SessionConfiguration
 import android.os.Build
 import android.os.Handler
 import android.util.Range
+import android.util.Size
 import android.view.Surface
 import java.util.concurrent.Executor
 
@@ -36,6 +39,9 @@ class CameraVideoSession(
     private val cameraHandler: Handler,
     private val callbackExecutor: Executor,
     private val physicalCameraId: String? = null,
+    private val highSpeed: Boolean = false,
+    private val highSpeedSize: Size? = null,
+    private val stabilizationEnabled: Boolean = false,
     private val targetFps: Int = fpsRange?.upper ?: 60,
     private val onBeforeRepeating: (() -> Unit)? = null,
     private val onFirstFrameTimestampNs: ((Long) -> Unit)? = null
@@ -44,6 +50,7 @@ class CameraVideoSession(
         fun onStarted()
         fun onStats(stats: CameraPreviewFpsMonitor.Stats)
         fun onFrameFailure(reason: Int) {}
+        fun onStabilizationState(enabled: Boolean?) {}
         fun onError(message: String, cause: Throwable? = null)
     }
 
@@ -64,6 +71,12 @@ class CameraVideoSession(
     private val startGate = CameraSessionStartGate()
     private var configurationPending = false
     private var isStopping = false
+    private var lastReportedStabilization: Boolean? = null
+
+    private val eisSupported: Boolean
+        get() = characteristics.get(
+            CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
+        )?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true
 
     fun start(listener: Listener) {
         cameraHandler.post {
@@ -83,64 +96,67 @@ class CameraVideoSession(
                 require(previewSurface.isValid) { "Preview Surface is invalid." }
                 require(encoderSurface.isValid) { "Encoder Surface is invalid." }
 
-                val outputs = listOf(
-                    outputConfiguration(previewSurface),
-                    outputConfiguration(encoderSurface)
-                )
-                val config = SessionConfiguration(
-                    SessionConfiguration.SESSION_REGULAR,
-                    outputs,
-                    cameraExecutor,
-                    object : CameraCaptureSession.StateCallback() {
-                        override fun onConfigured(session: CameraCaptureSession) {
-                            configurationPending = false
-                            captureSession = session
-                            if (startGate.isClosing()) {
-                                try { session.close() } catch (_: Exception) {
-                                    captureSession = null
-                                    finishCloseCallbacks()
-                                }
-                                return
+                val stateCallback = object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        configurationPending = false
+                        captureSession = session
+                        if (startGate.isClosing()) {
+                            try { session.close() } catch (_: Exception) {
+                                captureSession = null
+                                finishCloseCallbacks()
                             }
-                            startRepeating(session)
+                            return
                         }
+                        startRepeating(session)
+                    }
 
-                        override fun onConfigureFailed(session: CameraCaptureSession) {
-                            configurationPending = false
-                            captureSession = session
-                            dispatchError(
-                                listener,
-                                "Camera2 could not configure Preview + Encoder outputs."
-                            )
-                            // Do not complete close here. The controller must
-                            // wait for onClosed() before releasing encoderSurface.
-                            try {
-                                session.close()
-                            } catch (_: Exception) {
-                                if (captureSession === session) captureSession = null
-                                if (startGate.isClosing()) finishCloseCallbacks()
-                            }
-                        }
-
-                        override fun onClosed(session: CameraCaptureSession) {
+                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                        configurationPending = false
+                        captureSession = session
+                        dispatchError(
+                            listener,
+                            if (highSpeed) "Camera2 could not configure the constrained high-speed recording session."
+                            else "Camera2 could not configure Preview + Encoder outputs."
+                        )
+                        try {
+                            session.close()
+                        } catch (_: Exception) {
                             if (captureSession === session) captureSession = null
-                            val unexpectedClose = repeatingStarted && !isStopping && !startGate.isClosing()
-                            repeatingStarted = false
-                            if (isStopping) finishStopCallback()
                             if (startGate.isClosing()) finishCloseCallbacks()
-                            if (unexpectedClose) {
-                                dispatchError(
-                                    listener,
-                                    "The recording camera session closed unexpectedly."
-                                )
-                            }
                         }
                     }
-                )
 
-                applySessionParameters(config)
+                    override fun onClosed(session: CameraCaptureSession) {
+                        if (captureSession === session) captureSession = null
+                        val unexpectedClose = repeatingStarted && !isStopping && !startGate.isClosing()
+                        repeatingStarted = false
+                        if (isStopping) finishStopCallback()
+                        if (startGate.isClosing()) finishCloseCallbacks()
+                        if (unexpectedClose) {
+                            dispatchError(listener, "The recording camera session closed unexpectedly.")
+                        }
+                    }
+                }
+
                 configurationPending = true
-                cameraDevice.createCaptureSession(config)
+                if (highSpeed) {
+                    require(highSpeedSize != null) { "High-speed session requires a supported video size." }
+                    cameraDevice.createConstrainedHighSpeedCaptureSession(
+                        listOf(previewSurface, encoderSurface),
+                        stateCallback,
+                        cameraHandler
+                    )
+                } else {
+                    val outputs = listOf(outputConfiguration(previewSurface), outputConfiguration(encoderSurface))
+                    val config = SessionConfiguration(
+                        SessionConfiguration.SESSION_REGULAR,
+                        outputs,
+                        cameraExecutor,
+                        stateCallback
+                    )
+                    applySessionParameters(config)
+                    cameraDevice.createCaptureSession(config)
+                }
             } catch (t: Throwable) {
                 configurationPending = false
                 dispatchError(listener, "Unable to create recording camera session.", t)
@@ -171,16 +187,23 @@ class CameraVideoSession(
     }
 
     private fun applySessionParameters(config: SessionConfiguration) {
-        val range = fpsRange ?: return
+        val keys = try { characteristics.getAvailableSessionKeys() } catch (_: Throwable) { null } ?: emptyList()
         val builder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
-        val applied = CameraFpsPolicy.applySessionFpsIfSupported(
-            characteristics,
-            builder,
-            range
-        )
-        if (applied) {
-            config.setSessionParameters(builder.build())
+        var changed = false
+        fpsRange?.let { range ->
+            if (keys.contains(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE)) {
+                builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
+                changed = true
+            }
         }
+        if (keys.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE)) {
+            val mode = if (stabilizationEnabled && eisSupported)
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+            else CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, mode)
+            changed = true
+        }
+        if (changed) config.setSessionParameters(builder.build())
     }
 
     private fun startRepeating(session: CameraCaptureSession) {
@@ -193,14 +216,25 @@ class CameraVideoSession(
             builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
 
             fpsRange?.let { range ->
-                val advertised = characteristics.get(
-                    CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES
-                )?.contains(range) == true
-                require(advertised) {
-                    "Requested AE FPS range $range is not advertised by this camera."
+                val advertised = if (highSpeed) {
+                    val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                    highSpeedSize != null && map != null && runCatching {
+                        map.getHighSpeedVideoFpsRangesFor(highSpeedSize).contains(range)
+                    }.getOrDefault(false)
+                } else {
+                    characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                        ?.contains(range) == true
                 }
+                require(advertised) { "Requested ${if (highSpeed) "high-speed " else ""}FPS range $range is not advertised." }
                 builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
             }
+
+            val eisOn = stabilizationEnabled && eisSupported && !highSpeed
+            builder.set(
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                if (eisOn) CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                else CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            )
 
             val afModes = characteristics.get(
                 CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES
@@ -226,11 +260,18 @@ class CameraVideoSession(
             // Start microphone input immediately before the first camera
             // frame is scheduled, keeping the two track timelines close.
             onBeforeRepeating?.invoke()
-            repeatingSequenceId = session.setRepeatingRequest(
-                builder.build(),
-                captureCallback,
-                cameraHandler
-            )
+            val recordRequest = builder.build()
+            repeatingSequenceId = if (highSpeed) {
+                val constrained = session as? CameraConstrainedHighSpeedCaptureSession
+                    ?: throw IllegalStateException("Camera2 did not return a constrained high-speed capture session.")
+                constrained.setRepeatingBurst(
+                    constrained.createHighSpeedRequestList(recordRequest),
+                    captureCallback,
+                    cameraHandler
+                )
+            } else {
+                session.setRepeatingRequest(recordRequest, captureCallback, cameraHandler)
+            }
             repeatingStarted = true
             callbackExecutor.execute {
                 listener?.onStarted()
@@ -261,6 +302,14 @@ class CameraVideoSession(
             request: CaptureRequest,
             result: TotalCaptureResult
         ) {
+            val actualEis = result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)
+                ?.let { it == CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON }
+            if (actualEis != lastReportedStabilization) {
+                lastReportedStabilization = actualEis
+                listener?.let { target ->
+                    callbackExecutor.execute { target.onStabilizationState(actualEis) }
+                }
+            }
             fpsMonitor.onCaptureResult(result)?.let { stats ->
                 val target = listener ?: return
                 callbackExecutor.execute { target.onStats(stats) }
