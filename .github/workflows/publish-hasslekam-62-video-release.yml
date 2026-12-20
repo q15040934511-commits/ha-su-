@@ -1,0 +1,50 @@
+name: Publish Hassle Kam 6.2 Video Test Release
+
+on:
+  push:
+    branches:
+      - feature/hk62-video-profiles-60fps
+    paths:
+      - ".github/workflows/publish-hasslekam-62-video-release.yml"
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the verified APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: HassleKam-6.2-Video-Test
+          path: release-files
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 50626059621
+
+      - name: Verify the downloaded package
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s release-files/HassleKam-6.2-Video-Test.apk
+          test -s release-files/测试包说明.md
+          file release-files/HassleKam-6.2-Video-Test.apk
+          sha256sum release-files/HassleKam-6.2-Video-Test.apk
+          unzip -t release-files/HassleKam-6.2-Video-Test.apk | tail -2
+
+      - name: Publish a permanent GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="v6.2-video-profiles-60fps-test"
+          gh release create "$TAG" \
+            "release-files/HassleKam-6.2-Video-Test.apk#Hassle Kam 6.2 Video Test APK" \
+            "release-files/测试包说明.md#测试包说明" \
+            --target "$GITHUB_SHA" \
+            --title "Hassle Kam 6.2 · 60fps / 4K 测试版" \
+            --notes "基于 Hassle Kam 6.2 中文版的独立测试安装包。提供 1080p60 与 4K30 两档录像规格、60fps 预览请求、快门录制状态反馈。尚需在目标手机完成实际帧率、音画同步与长期稳定性验证。" \
+            --prerelease
