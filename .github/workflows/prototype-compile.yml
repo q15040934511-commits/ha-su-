@@ -7,6 +7,7 @@ on:
     paths:
       - "prototype/**"
       - "prototype-compile/**"
+      - "app/**"
       - "*.gradle.kts"
       - "gradle.properties"
       - ".github/workflows/prototype-compile.yml"
@@ -16,6 +17,7 @@ on:
     paths:
       - "prototype/**"
       - "prototype-compile/**"
+      - "app/**"
       - "*.gradle.kts"
       - "gradle.properties"
       - ".github/workflows/prototype-compile.yml"
@@ -51,11 +53,14 @@ jobs:
           gradle-version: "8.13"
           cache-provider: basic
 
-      - name: Compile Kotlin prototype sources only
-        run: gradle :prototype-compile:compileDebugKotlin --no-daemon
+      - name: Compile Kotlin prototype sources
+        run: gradle :prototype-compile:compileDebugKotlin :app:compileDebugKotlin --no-daemon
 
       - name: Run JVM unit tests
         run: gradle :prototype-compile:testDebugUnitTest --no-daemon
 
       - name: Run Android Lint
-        run: gradle :prototype-compile:lintDebug --no-daemon
+        run: gradle :prototype-compile:lintDebug :app:lintDebug --no-daemon
+
+      - name: Assemble Android application source
+        run: gradle :app:assembleDebug --no-daemon
