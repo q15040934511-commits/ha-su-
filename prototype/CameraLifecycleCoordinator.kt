@@ -658,7 +658,6 @@ class CameraLifecycleCoordinator(
         cameraCloseStarted = false
         photoTransitionPending = false
         setState(State.CLOSED)
-        if (!hostResumePending) hostResumeOpenQueued = false
         if (!closeCallbackSent) {
             closeCallbackSent = true
             val target = listener
