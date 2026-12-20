@@ -6,10 +6,13 @@ import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CaptureRequest
 import android.media.MediaCodec
 import android.os.Bundle
 import android.os.Handler
@@ -22,6 +25,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -51,8 +55,9 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         private const val REQUEST_AUDIO = 0x4D2
         private const val PREFS = "hk_video_patch"
         private const val KEY_VIDEO_MODE = "video_mode"
+        private const val KEY_VIDEO_PROFILE = "video_profile"
         private const val MODE_TAG = "hk62.video.mode.card"
-        private const val INDICATOR_TAG = "hk62.video.recording.indicator"
+        private const val PROFILE_TAG = "hk62.video.profile.card"
         private const val ORANGE = 0xFFFF8A3D.toInt()
 
         @Volatile private var instance: VideoPatchApplication? = null
@@ -76,8 +81,10 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
     private val hookedViews = WeakHashMap<View, Boolean>()
     @Volatile private var activeController: VideoRecordingController? = null
     @Volatile private var ownerActivity: WeakReference<Activity>? = null
-    private var recordingStartedAt = 0L
-    private var indicatorRunnable: Runnable? = null
+    private val warnedPreview60 = WeakHashMap<Activity, Boolean>()
+    private var recordingShutter: WeakReference<View>? = null
+    private var originalShutterForeground: Drawable? = null
+    private var originalShutterAlpha = 1f
 
     override fun onCreate() {
         super.onCreate()
@@ -127,11 +134,55 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                 if (activity.isFinishing || currentActivity?.get() !== activity) return
                 attachOriginalControls(activity)
                 injectModeSelector(activity)
+                injectVideoProfileSelector(activity)
+                enforcePreview60(activity)
                 main.postDelayed(this, 320L)
             }
         }
         watchRunnable = task
         main.post(task)
+    }
+
+    /** Request a fixed 60fps repeating preview whenever the original photo session is active. */
+    private fun enforcePreview60(activity: Activity) {
+        if (activeController != null || activity.isFinishing) return
+        val camera = readField(activity, "cam") ?: return
+        val chars = readField(camera, "chars") as? CameraCharacteristics ?: return
+        val cameraHandler = readField(camera, "handler") as? Handler ?: return
+        val session = readField(camera, "session") as? CameraCaptureSession ?: return
+        val builder = readField(camera, "previewBuilder") as? CaptureRequest.Builder ?: return
+        val callback = readField(camera, "repeatCb") as? CameraCaptureSession.CaptureCallback ?: return
+
+        val fixed60 = Range(60, 60)
+        val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?.toList().orEmpty()
+        if (!ranges.contains(fixed60)) {
+            if (warnedPreview60.put(activity, true) == null) {
+                Toast.makeText(
+                    activity,
+                    "当前镜头没有公开固定 60fps 预览范围；程序不会伪装成 60fps。",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            return
+        }
+
+        val current = try {
+            builder.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE)
+        } catch (_: Throwable) {
+            null
+        }
+        if (current == fixed60) return
+
+        cameraHandler.post {
+            if (activeController != null || activity.isFinishing) return@post
+            try {
+                builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fixed60)
+                session.setRepeatingRequest(builder.build(), callback, cameraHandler)
+            } catch (_: Throwable) {
+                // The camera may be between sessions. The watcher retries after the next preview opens.
+            }
+        }
     }
 
     private fun attachOriginalControls(activity: Activity) {
@@ -179,20 +230,31 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
 
     private fun injectModeSelector(activity: Activity) {
         val settings = readField(activity, "settings") as? ViewGroup ?: return
-        if (settings.visibility != View.VISIBLE || settings.findViewWithTag<View>(MODE_TAG) != null) return
-
+        if (settings.visibility != View.VISIBLE) return
         val scroll = findDescendant(settings) { it is ScrollView } as? ScrollView ?: return
         val column = findContentColumn(scroll) ?: return
-        val card = buildModeCard(activity)
-        card.tag = MODE_TAG
-        val index = minOf(2, column.childCount)
+        if (column.findViewWithTag<View>(MODE_TAG) == null) {
+            val card = buildModeCard(activity).apply { tag = MODE_TAG }
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(activity, 10) }
+            column.addView(card, minOf(2, column.childCount), lp)
+        }
+    }
+
+    private fun injectVideoProfileSelector(activity: Activity) {
+        val settings = readField(activity, "settings") as? ViewGroup ?: return
+        if (settings.visibility != View.VISIBLE) return
+        val scroll = findDescendant(settings) { it is ScrollView } as? ScrollView ?: return
+        val column = findContentColumn(scroll) ?: return
+        if (column.findViewWithTag<View>(PROFILE_TAG) != null) return
+        val card = buildVideoProfileCard(activity).apply { tag = PROFILE_TAG }
         val lp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            bottomMargin = dp(activity, 10)
-        }
-        column.addView(card, index, lp)
+        ).apply { bottomMargin = dp(activity, 10) }
+        column.addView(card, minOf(3, column.childCount), lp)
     }
 
     private fun findContentColumn(scroll: ScrollView): LinearLayout? {
@@ -218,10 +280,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             orientation = LinearLayout.VERTICAL
             setPadding(dp(activity, 15), dp(activity, 13), dp(activity, 15), dp(activity, 13))
             background = rounded(0xFF18181B.toInt(), dp(activity, 16), 0x24FFFFFF)
-            isClickable = true
-            isFocusable = true
         }
-
         val title = TextView(activity).apply {
             text = "拍摄模式"
             textSize = 14f
@@ -229,65 +288,154 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         }
         val hint = TextView(activity).apply {
-            text = "选择照片或录像；首次录像时会请求麦克风权限。"
+            text = "选择照片或录像；录像使用原来的快门开始和停止。"
             textSize = 11.5f
             setTextColor(0xFF9C9CA4.toInt())
             setPadding(0, dp(activity, 3), 0, dp(activity, 10))
         }
-        val options = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val selector = buildAnimatedSelector(
+            activity = activity,
+            labels = listOf("照片", "录像"),
+            selectedIndex = if (isVideoMode(activity)) 1 else 0
+        ) { index ->
+            val video = index == 1
+            setVideoMode(activity, video)
+            Toast.makeText(
+                activity,
+                if (video) "已切换为录像模式。" else "已切换为照片模式。",
+                Toast.LENGTH_SHORT
+            ).show()
         }
-        val photo = TextView(activity).apply {
-            text = "照片"
-            gravity = Gravity.CENTER
-            textSize = 13f
-            setPadding(0, dp(activity, 11), 0, dp(activity, 11))
-            isClickable = true
-            isFocusable = true
-        }
-        val video = TextView(activity).apply {
-            text = "录像"
-            gravity = Gravity.CENTER
-            textSize = 13f
-            setPadding(0, dp(activity, 11), 0, dp(activity, 11))
-            isClickable = true
-            isFocusable = true
-        }
-        fun refresh() {
-            val videoSelected = isVideoMode(activity)
-            styleChoice(activity, photo, !videoSelected)
-            styleChoice(activity, video, videoSelected)
-        }
-        photo.setOnClickListener {
-            setVideoMode(activity, false)
-            refresh()
-            Toast.makeText(activity, "已切换为照片模式。", Toast.LENGTH_SHORT).show()
-        }
-        video.setOnClickListener {
-            setVideoMode(activity, true)
-            refresh()
-            Toast.makeText(activity, "已切换为录像模式；使用原快门开始和停止。", Toast.LENGTH_SHORT).show()
-        }
-        options.addView(photo, LinearLayout.LayoutParams(0, dp(activity, 42), 1f))
-        options.addView(video, LinearLayout.LayoutParams(0, dp(activity, 42), 1f).apply {
-            leftMargin = dp(activity, 8)
-        })
         card.addView(title)
         card.addView(hint)
-        card.addView(options)
-        refresh()
+        card.addView(selector)
         return card
     }
 
-    private fun styleChoice(activity: Activity, view: TextView, selected: Boolean) {
-        view.background = rounded(
-            if (selected) ORANGE else 0xFF29292E.toInt(),
-            dp(activity, 11),
-            if (selected) 0 else 0x30FFFFFF
-        )
-        view.setTextColor(if (selected) Color.WHITE else 0xFFC4C4CA.toInt())
-        view.typeface = if (selected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+    private fun buildVideoProfileCard(activity: Activity): View {
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(activity, 15), dp(activity, 13), dp(activity, 15), dp(activity, 13))
+            background = rounded(0xFF18181B.toInt(), dp(activity, 16), 0x24FFFFFF)
+        }
+        val title = TextView(activity).apply {
+            text = "录像规格"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        val hint = TextView(activity).apply {
+            text = "默认 1080p · 60fps；4K · 30fps 优先保留细节。"
+            textSize = 11.5f
+            setTextColor(0xFF9C9CA4.toInt())
+            setPadding(0, dp(activity, 3), 0, dp(activity, 10))
+        }
+        val selected = selectedVideoPreset(activity)
+        val selector = buildAnimatedSelector(
+            activity = activity,
+            labels = listOf("4K · 30fps", "1080p · 60fps"),
+            selectedIndex = if (selected == VideoPreset.UHD_4K_30) 0 else 1
+        ) { index ->
+            val preset = if (index == 0) VideoPreset.UHD_4K_30 else VideoPreset.FHD_1080_60
+            activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY_VIDEO_PROFILE, preset.key).apply()
+        }
+        card.addView(title)
+        card.addView(hint)
+        card.addView(selector)
+        return card
+    }
+
+    /**
+     * Segmented control with a restrained sliding indicator. The easing has a
+     * short glide and a controlled settle; it deliberately avoids a large bounce.
+     */
+    private fun buildAnimatedSelector(
+        activity: Activity,
+        labels: List<String>,
+        selectedIndex: Int,
+        onSelected: (Int) -> Unit
+    ): View {
+        val track = FrameLayout(activity).apply {
+            background = rounded(0xFF29292E.toInt(), dp(activity, 11), 0x30FFFFFF)
+            clipToOutline = true
+        }
+        val indicator = View(activity).apply {
+            background = rounded(ORANGE, dp(activity, 9))
+            elevation = dp(activity, 1).toFloat()
+        }
+        track.addView(indicator, FrameLayout.LayoutParams(1, dp(activity, 42), Gravity.TOP or Gravity.LEFT))
+
+        val buttons = ArrayList<TextView>()
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        labels.forEachIndexed { index, label ->
+            val button = TextView(activity).apply {
+                text = label
+                gravity = Gravity.CENTER
+                textSize = 13f
+                setPadding(dp(activity, 4), dp(activity, 11), dp(activity, 4), dp(activity, 11))
+                isClickable = true
+                isFocusable = true
+            }
+            button.setOnClickListener {
+                moveSelector(track, indicator, buttons, index, true, activity)
+                onSelected(index)
+            }
+            buttons += button
+            row.addView(button, LinearLayout.LayoutParams(0, dp(activity, 42), 1f))
+        }
+        track.addView(row, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        track.post {
+            moveSelector(track, indicator, buttons, selectedIndex, false, activity)
+        }
+        return track
+    }
+
+    private fun moveSelector(
+        track: FrameLayout,
+        indicator: View,
+        buttons: List<TextView>,
+        index: Int,
+        animate: Boolean,
+        activity: Activity
+    ) {
+        if (track.width <= 0 || buttons.isEmpty()) {
+            track.post { moveSelector(track, indicator, buttons, index, false, activity) }
+            return
+        }
+        val slot = track.width.toFloat() / buttons.size
+        val lp = indicator.layoutParams as FrameLayout.LayoutParams
+        lp.width = slot.toInt().coerceAtLeast(1)
+        lp.height = track.height.coerceAtLeast(dp(activity, 42))
+        indicator.layoutParams = lp
+        val target = slot * index
+        indicator.animate().cancel()
+        if (animate) {
+            indicator.scaleX = 0.985f
+            indicator.animate()
+                .translationX(target)
+                .scaleX(1f)
+                .setDuration(270L)
+                .setInterpolator(PathInterpolator(0.20f, 0.72f, 0.24f, 1f))
+                .start()
+        } else {
+            indicator.translationX = target
+            indicator.scaleX = 1f
+        }
+        buttons.forEachIndexed { i, button ->
+            button.setTextColor(if (i == index) Color.WHITE else 0xFFC4C4CA.toInt())
+            button.typeface = if (i == index) {
+                android.graphics.Typeface.DEFAULT_BOLD
+            } else {
+                android.graphics.Typeface.DEFAULT
+            }
+        }
     }
 
     private fun rounded(color: Int, radius: Int, stroke: Int = 0): GradientDrawable =
@@ -321,6 +469,25 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         }
     }
 
+    private enum class VideoPreset(
+        val key: String,
+        val width: Int,
+        val height: Int,
+        val fps: Int,
+        val desiredBitRate: Int,
+        val displayName: String
+    ) {
+        UHD_4K_30("4k30", 3840, 2160, 30, 45_000_000, "4K 30fps"),
+        FHD_1080_60("1080p60", 1920, 1080, 60, 20_000_000, "1080p 60fps")
+    }
+
+    private fun selectedVideoPreset(activity: Activity): VideoPreset {
+        val key = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_VIDEO_PROFILE, VideoPreset.FHD_1080_60.key)
+        return VideoPreset.values().firstOrNull { it.key == key }
+            ?: VideoPreset.FHD_1080_60
+    }
+
     private data class Profile(
         val size: Size,
         val fps: Int,
@@ -328,46 +495,46 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         val bitRate: Int
     )
 
-    private fun chooseProfile(chars: CameraCharacteristics): Profile? {
+    /** Only the user's selected fixed profile is considered. There is no silent 60 -> 30 fallback. */
+    private fun chooseProfile(chars: CameraCharacteristics, preset: VideoPreset): Profile? {
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
-        val sizes = try {
-            map.getOutputSizes(MediaCodec::class.java)?.toList().orEmpty()
+        val size = try {
+            map.getOutputSizes(MediaCodec::class.java)?.firstOrNull {
+                it.width == preset.width && it.height == preset.height
+            }
         } catch (_: Throwable) {
-            emptyList()
-        }.filter {
-            it.width >= 640 && it.height >= 360 &&
-                it.width <= 1920 && it.height <= 1080 &&
-                it.width >= it.height && it.width % 2 == 0 && it.height % 2 == 0 &&
-                it.width.toFloat() / it.height.toFloat() in 1.70f..1.82f
-        }.distinctBy { "\${it.width}x\${it.height}" }.sortedByDescending { it.width * it.height }
+            null
+        } ?: return null
 
+        val fixedRange = Range(preset.fps, preset.fps)
         val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.toList().orEmpty()
+        if (!ranges.contains(fixedRange)) return null
 
-        for (fps in listOf(60, 30)) {
-            val range = ranges
-                .filter { it.lower <= fps && it.upper >= fps }
-                .maxWithOrNull(compareBy<Range<Int>> { it.lower }.thenBy { -it.upper })
-                ?: continue
-            for (size in sizes) {
-                val minFrame = try { map.getOutputMinFrameDuration(MediaCodec::class.java, size) } catch (_: Throwable) { 0L }
-                if (fps == 60 && minFrame > 0L && minFrame > 1_000_000_000L / 60L) continue
-                val encoders = try {
-                    VideoEncoderCapabilities.findAvcEncoders(size.width, size.height, fps)
-                } catch (_: Throwable) {
-                    emptyList()
-                }
-                if (encoders.isEmpty()) continue
-                val bitRate = when {
-                    fps >= 60 && size.width >= 1920 -> 20_000_000
-                    fps >= 60 -> 12_000_000
-                    size.width >= 1920 -> 12_000_000
-                    else -> 6_000_000
-                }
-                return Profile(size, fps, range, bitRate)
-            }
+        val minFrameDuration = try {
+            map.getOutputMinFrameDuration(MediaCodec::class.java, size)
+        } catch (_: Throwable) {
+            0L
         }
-        return null
+        if (minFrameDuration > 0L && minFrameDuration > 1_000_000_000L / preset.fps) {
+            return null
+        }
+
+        val encoders = try {
+            VideoEncoderCapabilities.findAvcEncoders(size.width, size.height, preset.fps)
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val encoder = encoders.firstOrNull { it.hardwareAccelerated }
+            ?: encoders.firstOrNull()
+            ?: return null
+
+        return Profile(
+            size = size,
+            fps = preset.fps,
+            range = fixedRange,
+            bitRate = preset.desiredBitRate.coerceIn(encoder.minBitRate, encoder.maxBitRate)
+        )
     }
 
     private fun beginRecording(activity: Activity) {
@@ -393,9 +560,14 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             return
         }
 
-        val profile = chooseProfile(chars)
+        val preset = selectedVideoPreset(activity)
+        val profile = chooseProfile(chars, preset)
         if (profile == null) {
-            Toast.makeText(activity, "当前镜头没有可用的 H.264 录像规格。", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                activity,
+                "当前镜头或编码器未公开支持所选的 ${preset.displayName} 固定帧率组合；未自动降级。",
+                Toast.LENGTH_LONG
+            ).show()
             return
         }
 
@@ -410,7 +582,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         }
 
         val callbackExecutor = Executor { command -> main.post(command) }
-        val output = File(activity.cacheDir, "HK_VIDEO_\${System.currentTimeMillis()}.mp4")
+        val output = File(activity.cacheDir, "HK_VIDEO_${System.currentTimeMillis()}.mp4")
 
         cameraHandler.post {
             try { oldSession.stopRepeating() } catch (_: Throwable) {}
@@ -442,9 +614,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                             recordingStartedAt = SystemClock.elapsedRealtime()
                             showRecordingIndicator(activity)
                         } else if (state == VideoRecordingController.State.STOPPING) {
-                            indicatorView(activity)?.text = "●  保存中"
-                            indicatorRunnable?.let(main::removeCallbacks)
-                            indicatorRunnable = null
+                            showRecordingIndicator(activity)
                         }
                     }
 
@@ -465,7 +635,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                         io.execute {
                             try {
                                 val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                                VideoMediaStorePublisher.publish(activity, file, "HassleKam_\${stamp}.mp4")
+                                VideoMediaStorePublisher.publish(activity, file, "HassleKam_${stamp}.mp4")
                                 main.post {
                                     Toast.makeText(activity, "录像已保存到 Movies/Hassle Kam。", Toast.LENGTH_LONG).show()
                                 }
@@ -511,7 +681,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         }
         Toast.makeText(
             activity,
-            "正在切换录像会话：\${profile.size.width}×\${profile.size.height} · \${profile.fps} FPS",
+            "正在切换录像会话：${profile.size.width}×${profile.size.height} · ${profile.fps} FPS",
             Toast.LENGTH_SHORT
         ).show()
     }
@@ -524,61 +694,51 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                 method.isAccessible = true
                 method.invoke(activity)
             } catch (t: Throwable) {
-                Toast.makeText(activity, "录像已结束，但原拍照预览恢复失败：\${t.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, "录像已结束，但原拍照预览恢复失败：${t.message}", Toast.LENGTH_LONG).show()
             }
         }, 240L)
     }
 
+    /** Draw the recording stop state on the original shutter, not as a floating banner. */
     private fun showRecordingIndicator(activity: Activity) {
-        val root = readField(activity, "root") as? FrameLayout ?: return
-        hideRecordingIndicator(activity)
-        val label = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(activity, 11), dp(activity, 6), dp(activity, 11), dp(activity, 6))
-            background = rounded(0xCC111111.toInt(), dp(activity, 20), 0x30FFFFFF)
-            tag = INDICATOR_TAG
+        val ui = readField(activity, "ui") ?: return
+        val shutter = invokeNoArg(ui, "getShutter") as? View ?: return
+        if (recordingShutter?.get() !== shutter) {
+            recordingShutter = WeakReference(shutter)
+            originalShutterForeground = shutter.foreground
+            originalShutterAlpha = shutter.alpha
         }
-        val text = TextView(activity).apply {
-            setTextColor(0xFFFF5B54.toInt())
-            textSize = 12f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            this.text = "●  REC 00:00"
+        val square = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(0xFFFF5B54.toInt())
+            cornerRadius = dp(activity, 4).toFloat()
+            setSize(dp(activity, 17), dp(activity, 17))
         }
-        label.addView(text)
-        val lp = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        ).apply {
-            topMargin = dp(activity, 14)
+        val layer = LayerDrawable(arrayOf(square)).apply {
+            setLayerWidth(0, dp(activity, 17))
+            setLayerHeight(0, dp(activity, 17))
+            setLayerGravity(0, Gravity.CENTER)
         }
-        root.addView(label, lp)
-        val tick = object : Runnable {
-            override fun run() {
-                if (activeController?.state != VideoRecordingController.State.RECORDING) return
-                val seconds = ((SystemClock.elapsedRealtime() - recordingStartedAt) / 1000L).coerceAtLeast(0L)
-                text.text = String.format(Locale.US, "●  REC %02d:%02d", seconds / 60L, seconds % 60L)
-                main.postDelayed(this, 1000L)
-            }
-        }
-        indicatorRunnable = tick
-        main.post(tick)
+        shutter.foreground = layer
+        shutter.animate().cancel()
+        shutter.animate()
+            .alpha(0.96f)
+            .setDuration(150L)
+            .setInterpolator(PathInterpolator(0.20f, 0.72f, 0.24f, 1f))
+            .start()
     }
 
     private fun hideRecordingIndicator(activity: Activity) {
-        indicatorRunnable?.let(main::removeCallbacks)
-        indicatorRunnable = null
-        val root = readField(activity, "root") as? ViewGroup ?: return
-        for (i in root.childCount - 1 downTo 0) {
-            if (root.getChildAt(i).tag == INDICATOR_TAG) root.removeViewAt(i)
+        val shutter = recordingShutter?.get()
+            ?: (readField(activity, "ui")?.let { invokeNoArg(it, "getShutter") as? View })
+        if (shutter != null) {
+            shutter.foreground = originalShutterForeground
+            shutter.alpha = originalShutterAlpha
+            shutter.invalidate()
         }
-    }
-
-    private fun indicatorView(activity: Activity): TextView? {
-        val root = readField(activity, "root") as? ViewGroup ?: return null
-        val view = findDescendant(root) { it.tag == INDICATOR_TAG } as? ViewGroup ?: return null
-        return if (view.childCount > 0) view.getChildAt(0) as? TextView else null
+        recordingShutter = null
+        originalShutterForeground = null
+        originalShutterAlpha = 1f
     }
 
     private fun isVideoMode(activity: Activity): Boolean =
