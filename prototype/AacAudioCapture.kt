@@ -6,10 +6,13 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.AudioTimestamp
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaRecorder
+import android.hardware.camera2.CameraMetadata
+import android.os.SystemClock
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
@@ -26,7 +29,8 @@ internal class AacAudioCapture(
     context: Context,
     val sampleRate: Int = DEFAULT_SAMPLE_RATE,
     val channelCount: Int = 1,
-    val bitRate: Int = DEFAULT_BIT_RATE
+    val bitRate: Int = DEFAULT_BIT_RATE,
+    private val cameraTimestampSource: Int = CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN
 ) {
     val encoder: MediaCodec
 
@@ -114,7 +118,10 @@ internal class AacAudioCapture(
     }
 
     @Synchronized
-    fun start(onFailure: (Throwable) -> Unit) {
+    fun start(
+        onFailure: (Throwable) -> Unit,
+        onFirstAudioTimestamp: (Long) -> Unit
+    ) {
         check(!started) { "AAC audio capture has already started." }
         stopRequested.set(false)
         failure = null
@@ -133,7 +140,7 @@ internal class AacAudioCapture(
 
         started = true
         inputThread = Thread(
-            { captureLoop(onFailure) },
+            { captureLoop(onFailure, onFirstAudioTimestamp) },
             "camera-aac-input"
         ).apply {
             isDaemon = true
@@ -174,7 +181,10 @@ internal class AacAudioCapture(
         failure?.let { throw IOException("AAC microphone capture failed.", it) }
     }
 
-    private fun captureLoop(onFailure: (Throwable) -> Unit) {
+    private fun captureLoop(
+        onFailure: (Throwable) -> Unit,
+        onFirstAudioTimestamp: (Long) -> Unit
+    ) {
         val pcm = ByteArray(PCM_CHUNK_BYTES)
         var capturedFrames = 0L
         var eosQueued = false
@@ -230,6 +240,17 @@ internal class AacAudioCapture(
                     continue
                 }
 
+                val chunkFrames = alignedBytes / (2L * channelCount)
+                if (capturedFrames == 0L) {
+                    try {
+                        onFirstAudioTimestamp(estimateFirstCapturedFrameTimestampNs(chunkFrames))
+                    } catch (t: Throwable) {
+                        failure = t
+                        try { onFailure(t) } catch (_: Exception) {}
+                        throw t
+                    }
+                }
+
                 inputBuffer.put(pcm, 0, alignedBytes)
                 encoder.queueInputBuffer(
                     inputIndex,
@@ -238,7 +259,7 @@ internal class AacAudioCapture(
                     framesToPresentationTimeUs(capturedFrames),
                     0
                 )
-                capturedFrames += alignedBytes / (2L * channelCount)
+                capturedFrames += chunkFrames
             }
         } catch (t: Throwable) {
             failure = t
@@ -256,6 +277,45 @@ internal class AacAudioCapture(
                 }
             }
         }
+    }
+
+    /**
+     * Maps the first PCM frame into the clock domain used by Camera2 sensor
+     * timestamps. REALTIME cameras use BOOTTIME; UNKNOWN cameras use the
+     * MONOTONIC clock, as specified by the Android Camera2 timestamp contract.
+     */
+    private fun estimateFirstCapturedFrameTimestampNs(framesRead: Long): Long {
+        val audioTimestamp = AudioTimestamp()
+        val timeBase = if (
+            cameraTimestampSource == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+        ) {
+            AudioTimestamp.TIMEBASE_BOOTTIME
+        } else {
+            AudioTimestamp.TIMEBASE_MONOTONIC
+        }
+
+        val timestampResult = try {
+            audioRecord.getTimestamp(audioTimestamp, timeBase)
+        } catch (_: Throwable) {
+            AudioRecord.ERROR_INVALID_OPERATION
+        }
+
+        if (timestampResult == AudioRecord.SUCCESS && audioTimestamp.framePosition >= framesRead) {
+            val framesAfterRead = audioTimestamp.framePosition - framesRead
+            return audioTimestamp.nanoTime -
+                framesAfterRead * 1_000_000_000L / sampleRate
+        }
+
+        // Fallback for devices that do not return an AudioTimestamp yet.
+        // Keep the fallback in the camera sensor's expected clock domain.
+        val nowNs = if (
+            cameraTimestampSource == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+        ) {
+            SystemClock.elapsedRealtimeNanos()
+        } else {
+            SystemClock.uptimeMillis() * 1_000_000L
+        }
+        return nowNs - framesRead * 1_000_000_000L / sampleRate
     }
 
     private fun queueEndOfStream(capturedFrames: Long) {
