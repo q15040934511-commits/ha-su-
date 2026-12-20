@@ -59,3 +59,11 @@
 - [代码冲突审计](docs/CODE_AUDIT.md)
 - [技术检查记录](RESEARCH_LOG.md)
 - [升级路线](docs/UPGRADE_ROADMAP.md)
+
+## Latest implementation status (2026-12-20)
+- Branch: feature/hk62-video-profiles-60fps; latest source commit before this handoff is 10b0c5a0daf12a790d3f75bad139ddee7c3890c8, documentation/CI update 12ca97ea80aa04522c1f2473545b3d9bd1b72723.
+- Three original APK build runs passed: 50644831644, 50645386365, 50645550278.
+- APK Artifact 17373119579; SHA-256 329a6986106909108ba466b6e5541df04e9f54461caed911d8a9972bad652c45.
+- Fixes include original camera control bridge, video Torch mapping, strict 60fps/4K30 range policy, preview/encoder duration checks and MP4 sample PTS statistics.
+- Feature branch Kotlin/test/lint run 50646250156 and refreshed APK build run 50646250058 need a final status check.
+- No target-device tests yet. Read docs/SESSION_HANDOFF.md before continuing.
