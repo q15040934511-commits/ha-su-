@@ -226,6 +226,26 @@ class VideoRecordingController(
     }
 
     /**
+     * Cancels an in-progress recording and discards its temporary output.
+     *
+     * This is intended for camera disconnects, host shutdown, or a failed
+     * lifecycle transition. If stop() is already finalizing the MP4, the
+     * normal stop path is allowed to finish instead.
+     */
+    fun cancel(): Boolean {
+        val canCancel = synchronized(lock) {
+            state == State.PREPARING || state == State.RECORDING || state == State.ERROR
+        }
+        if (!canCancel) return false
+        fail(
+            "Recording was cancelled because the camera lifecycle is closing.",
+            IllegalStateException("Recording cancelled by the lifecycle coordinator."),
+            allowStopping = false
+        )
+        return true
+    }
+
+    /**
      * Call only after a successful stop or after error cleanup has completed.
      * This shuts down the private worker used for codec and muxer operations.
      */
