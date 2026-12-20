@@ -1,90 +1,118 @@
 # 相机改造代码审查与集成记录
 
-## 本轮实际核查对象
+## 1. 研究对象与边界
 
-- 私人研究仓库：`q15040934511-commits/ha-su-`，默认分支 `main`，当前只有研究文档，没有 Android 工程。
-- 上游参考仓库：`minhdat5122010-dev/XPAN-MODE.`，当前默认分支源码快照。
-- 上游 README 将项目描述为个人 / 学习用途，但仓库树中未发现 LICENSE 文件。未获得明确许可前，不将上游源码文件整份复制进私人研究仓库，也不将其作为可自由再发布的代码。
+- 用户提供的目标 APK：此前称为 6.2 中文版。
+- 原相机作者公开项目：`minhdat5122010-dev/XPAN-MODE.`。
+- 私人研究仓库：`q15040934511-commits/ha-su-`。
 
-## 源码级发现
+“上游代码”指原相机作者公开项目仓库，不是 Android 官方源码，也不等于用户持有的 6.2 APK 的完整逐版本源码。当前公开快照中未发现明确 LICENSE 文件。为避免将部分公开源码误当成可自由复制的完整开源项目，本仓库改造模块均独立编写，使用 Android 官方公开 API，不将上游整份实现复制进来。
+
+## 2. 上游源码快照审查
 
 ### CameraController.kt
 
-1. 预览由 `createSession()` 创建常规 Camera2 会话，输出包括 TextureView Surface、JPEG ImageReader，RAW 开启时再加 RAW_SENSOR ImageReader。
-2. `startPreview()` 使用 `TEMPLATE_PREVIEW`，只将预览 Surface 加入 repeating request。
-3. 当前预览请求没有设置 `CONTROL_AE_TARGET_FPS_RANGE`。
-4. `createSession()` 没有调用 `SessionConfiguration.setSessionParameters()`。
-5. `capture()` 会触发 AF / AE 预捕获流程，再进入静态拍照；这是静态拍摄链路，不能代表预览持续帧率。
-6. 现有 `busy` / `pending` 用于拍照状态，录像应有独立状态机，不能复用为长时录像状态。
+1. `createSession()` 创建常规 Camera2 会话，输出包含预览 Surface、JPEG ImageReader；RAW 启用时再加入 RAW_SENSOR ImageReader。
+2. `startPreview()` 使用 `TEMPLATE_PREVIEW`，把预览 Surface 作为 repeating request 的目标。
+3. 当前快照的 `startPreview()` 未主动设置 `CONTROL_AE_TARGET_FPS_RANGE`。
+4. 当前快照创建 Session 前未提供 FPS session parameters。
+5. `capture()` 会运行 AF / AE 预捕获流程，再提交静态拍摄请求；它不能说明持续预览帧率。
+6. `busy` / `pending` 面向单次拍照，不应拿来管理长时间录像。
 
 ### LensRepository.kt
 
-1. 当前 `previewSize()` 按宽高上限和画幅比例筛选，选择面积最大的候选。
-2. 当前没有结合 `getOutputMinFrameDuration(SurfaceTexture::class.java, size)` 判断尺寸能否满足 60 FPS。
-3. 应按当前物理 / 逻辑镜头读取 FPS 范围和输出尺寸；镜头之间不能共用一个结论。
+1. `previewSize()` 根据预览尺寸上限和目标画幅比例筛选，再选择像素面积较大的尺寸。
+2. 当前快照没有用 `getOutputMinFrameDuration()` 参与预览尺寸选择。
+3. 应按当前镜头读取 FPS 范围和所有 Session 输出流的帧间隔，不能把主摄能力套用到其他镜头。
 
 ### MainActivity.kt / Manifest
 
-1. UI 当前只有拍照快门逻辑；录像需要新增模式状态、录制时长和停止入口。
-2. Manifest 目前只声明 CAMERA 权限；首版无声录像不需要麦克风权限。若加入音轨，再声明 RECORD_AUDIO 并运行时申请。
-3. 当前应用面向 API 29+，可以使用 MediaStore 的 scoped storage 保存 MP4。
+1. 当前快照的 UI 以拍照快门为主，没有独立录像状态机。
+2. Manifest 只声明 CAMERA 权限；现有代码没有普通录像麦克风采集流程。
+3. 首版静音录像不需要 RECORD_AUDIO；加入声音时再增加麦克风权限、AudioRecord 与 AAC 编码。
 
-## 本轮新增的独立代码原型
+## 3. Android Camera2 关键规则
 
-- `prototype/CameraFpsPolicy.kt`：根据 Camera2 FPS ranges、SurfaceTexture 输出尺寸和最短帧间隔挑选预览参数。
-- `prototype/VideoRecorder.kt`：基于 MediaCodec Surface 输入和 MediaMuxer 的 H.264 / MP4 录像核心，无音频版本。
+- 固定 `[60,60]` AE FPS range 是最明确的 60 FPS 请求；`[30,60]` 只允许范围达到 60，不保证每帧都是 60。
+- `getOutputMinFrameDuration()` 是单输出流在特定条件下的最短帧间隔。
+- 多输出流组合的最短帧间隔受各输出流的最慢值限制；JPEG / RAW 的 stall duration 还需要单独考虑。
+- `SessionConfiguration.setSessionParameters()` 只能传设备公开的 Session Keys；因此原型会先检查 `getAvailableSessionKeys()`，再决定是否设置。
+- repeating request 仍要设置 AE FPS range；Session 参数和 per-frame request 是两个不同层次。
+- `CameraDevice.isSessionConfigurationSupported()` 可在相机已打开时检查输出 Surface 组合，但它不能证明 60 FPS 实际交付率或长时间热稳定性。
 
-这两个文件是可供集成的独立原型，不是已经接入现有相机 UI 的完整补丁，也未在 Android Gradle 工程中编译运行。必须先纳入有明确源码使用权的工程，再完成编译和真机测试。
+## 4. 已写入仓库的独立 Kotlin 模块
 
-## CameraFpsPolicy 的设计理由
+| 文件 | 已实现的职责 | 仍需验证 |
+|---|---|---|
+| `CameraFpsPolicy.kt` | 查询 AE FPS ranges；结合预览 / JPEG / RAW 输出的最短帧间隔选尺寸；仅在 FPS 是 Session Key 时设置 Session 参数 | iQOO Z9 的 Camera2 元数据 |
+| `CameraPreviewFpsMonitor.kt` | 根据 SENSOR_TIMESTAMP 统计平均 FPS、P50 / P95 帧间隔和掉帧区间 | 接入真机 CaptureCallback |
+| `CameraPhotoPreviewSession.kt` | 创建预览 + 静态拍照输出的 Session；设定 FPS request；提供关闭完成回调 | 与原拍照 capture 流程集成 |
+| `CameraVideoSession.kt` | 创建 Preview + Encoder Surface 双输出 Session；管理 repeating request 和停止 / 关闭顺序 | 设备多 Surface 支持和长时间运行 |
+| `CameraSessionSupportProbe.kt` | 用 `isSessionConfigurationSupported()` 预检输出组合 | 目标手机逐镜头运行 |
+| `VideoEncoderCapabilities.kt` | 查询 AVC 编码器能否支持目标宽高和 FPS | 目标机返回数据 |
+| `VideoRecorder.kt` | MediaCodec Surface 输入、AVC 编码、MediaMuxer MP4、EOS drain 与资源释放 | MP4 真机播放、编码失败和温控测试 |
+| `VideoRecordingController.kt` | 协调录像创建、开始、停止、排空、Camera2 Session 关闭和异常清理 | UI / Activity 生命周期集成 |
+| `VideoMediaStorePublisher.kt` | 将已完整封装的 MP4 发布到 Movies/Hassle Kam | 目标设备媒体库回读 |
+| `Camera2Diagnostics.kt` | 输出机型、镜头、AE FPS ranges、Session Keys、预览/JPEG/RAW 尺寸、帧间隔、编码器规格 | 在 iQOO Z9 上运行并导出报告 |
 
-- 精确的 `[60,60]` AE range 优先。
-- `[30,60]` 只代表范围允许到 60，不能保证每帧都以 60 输出。
-- 对每个 SurfaceTexture 尺寸读取最短帧间隔；若数值非零且超过 1/60 秒，则不把它当作 60 FPS 合格尺寸。
-- 最终仍需统计 CaptureResult SENSOR_TIMESTAMP 的相邻差值；理论能力不等于 HAL 实际输出。
+## 5. 重要实现取舍
 
-## VideoRecorder 的设计边界与待审项
+### 预览与照片 Session
 
-- 使用 `MediaCodec.createInputSurface()`，相机可将同一帧送到预览 Surface 和编码器 Surface，避免 Bitmap 往返。
-- 此版本只编码视频，不含麦克风音频、MediaStore 发布、暂停 / 继续、录像中拍照和动态码率调整。
-- 相机必须先停止 repeating request，再调用 stop 发送 EOS；随后 drain 完成并封装 MP4。
-- 必须在调用方保证：编码器尺寸 / 帧率组合受支持、Camera2 会话允许预览与编码器 Surface 同时输出。
-- 任何异常路径都要关闭 codec、surface、muxer，并清理未完成临时文件。
-- 本原型仍需通过目标 compileSdk 的 Kotlin 编译器与真机验证；当前不能标记为 production-ready。
+预览 Session 可配置 JPEG / RAW 输出，也可以不带静态输出流。是否保留一个组合 Session，还是拍照时切换到单独 still session，要根据 iQOO Z9 的真实输出组合与 FPS 测量决定：
 
-## 推荐集成顺序
+- 组合 Session 可能降低快门触发时的重配置延迟，但多输出流可能影响预览帧率。
+- 分离 Session 可能让拍照前的预览更容易维持高帧率，但按下快门时要重建 Session，画面会短暂中断。
 
-1. 把 `CameraFpsPolicy` 接入镜头能力诊断和预览尺寸选择。
-2. 在 Camera2 Session 创建前构建 session parameters，并将所选 AE FPS range 同时写入 repeating request。
-3. 在 CaptureCallback 中统计 `SENSOR_TIMESTAMP`，记录每秒真实帧率和 P50 / P95 帧间隔。
-4. 先单独测试无 RAW 的预览 + 编码器双 Surface 会话。
-5. 再测试预览 + JPEG + RAW + 编码器四输出会话；不支持时明确降级，不能牺牲照片质量。
-6. 最后接入录像 UI、MediaStore 保存、音轨和恢复逻辑。
+不能在没有测试之前选定其中一种并宣称最佳。
 
-## 照片保存策略
+### 录像 Session
 
-- JPEG quality 100 仍然是有损 JPEG。
-- DNG / RAW 是保留传感器数据的首选；DNG 容器可能采用无损压缩，仍然不丢失原始样本。
-- Android DngCreator 的接口不提供“强制完全不压缩”的通用开关。
-- 推荐 RAW DNG + JPEG 双存储；将“无有损压缩”作为照片保真目标，而不是将文件体积无限扩大作为目标。
-- HQ / 夜景 / 多帧处理输出是计算摄影结果，应与原始 RAW 分开保存，不能覆盖 RAW 原片。
+录像第一阶段独立使用 Preview + Encoder Surface，不把 JPEG / RAW ImageReader 塞入录像 Session。录制时暂不允许切镜头或静态拍照。停止顺序必须是：
 
-## 验证矩阵
+1. 停止 Camera2 repeating request。
+2. 等待 Camera2 的重复请求序列完成 / 中止。
+3. 向 MediaCodec 输入 Surface 发出 EOS。
+4. drain 直到编码输出 EOS。
+5. 停止并释放 MediaMuxer / MediaCodec。
+6. 关闭 Camera2 Session。
+7. 确认文件完整后才回调保存成功。
 
-| 检查 | 通过条件 |
-|---|---|
-| FPS range | 当前镜头存在精确 60-60，或明确报告不支持固定 60 |
-| SurfaceTexture 尺寸 | 最短帧间隔不超过约 16.67 ms |
-| 预览实测 | CaptureResult 时间戳窗口统计接近 60 FPS，记录掉帧 |
-| 编码器 | AVC encoder 支持目标宽高与帧率 |
-| 双 Surface 会话 | Preview + encoder Surface 可配置并持续输出 |
-| RAW 拍照 | DNG 能保存，RAW 内容不被录像流程替换 |
-| 四输出会话 | 若设备支持则验证；失败则采用会话切换 / 降级 |
-| MP4 | 文件可被系统媒体框架读取，时长与帧数合理 |
-| 温控 | 连续 10 分钟无异常退出，记录热降频与 FPS 变化 |
+### 视频音轨
 
-## 交叉检验结论
+当前 `VideoRecorder` 是静音视频原型，尚无 AAC 音轨。音频不能草率地把 AudioRecord 输出直接混入现有 muxer；需要额外设计音频编码、两轨启动同步、时间戳和 muxer 多线程协调。
 
-本轮进行了源码路径与职责交叉核对：CameraController 的实际会话输出，与 LensRepository 的尺寸选择，以及 MainActivity 的快门调用路径彼此一致。关键限制已写入本日志。
+## 6. 照片保真策略
 
-尚未完成的项目：Kotlin / Gradle 编译、单元测试、目标手机 Camera2 能力读取、真机录像播放与音画同步测试。没有这些结果，不宣称代码已通过编译或录像已可用。
+- JPEG quality 100 仍是有损 JPEG。
+- RAW_SENSOR + DngCreator / DNG 是保留传感器数据的主要路线。
+- DNG 容器可以使用无损压缩；“无损”指数据可完全恢复，不等于文件完全没有压缩。
+- Android DngCreator 没有通用的强制“完全不压缩”开关。
+- 推荐 RAW DNG + JPEG：DNG 保存原始数据，JPEG 用于快速查看、分享和保存滤镜效果。
+- HQ / 夜景 / 多帧处理结果应作为额外成片，不覆盖 RAW 原片。
+
+## 7. 交叉检查记录
+
+已进行的人工交叉检查：
+- CameraFpsPolicy 通过 CameraCharacteristics 读取 AE FPS ranges。
+- CameraFpsPolicy 同时查询当前预览尺寸与附加 JPEG / RAW 尺寸的 min frame duration。
+- Session 参数写入前检查 Available Session Keys。
+- CameraPhotoPreviewSession 与 CameraVideoSession 都会把帧率设置写入 repeating request。
+- 两个 Session 模块都使用 SENSOR_TIMESTAMP 监测相机帧率。
+- VideoRecordingController 先关闭相机录像 Session，再释放 encoder Surface。
+- VideoRecorder 只在 EOS 排空成功后停止 muxer，并对失败 / 空文件做清理。
+
+上述是源码逻辑审查，不等于 Kotlin / Gradle 编译或真机验证。
+
+## 8. 未完成项
+
+- 没有完整 Android Studio 工程和可确认对应 6.2 APK 的源码基线。
+- 当前研究环境没有完整 Android Gradle / SDK 构建配置，未完成 Gradle 编译和 Android Lint。
+- 还没有在 iQOO Z9 上运行 Camera2Diagnostics。
+- 尚未测量拍照预览的真实 60 FPS。
+- 尚未测量 Preview + Encoder 的 1080p60 持续录像。
+- 尚未加入 AAC 音轨。
+- 尚未验证 RAW DNG 输出完整性、JPEG / RAW 多输出与 60 FPS 的共同可行性。
+- 尚未接入原应用 UI、Activity 生命周期和媒体缩略图流程。
+
+因此当前准确状态是：**独立 Camera2 / MediaCodec 改造代码原型已经写入私人仓库，主要生命周期经过人工交叉复核；尚未完成原应用集成、正式编译和真机验收。**
