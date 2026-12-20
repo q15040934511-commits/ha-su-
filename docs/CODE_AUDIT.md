@@ -124,3 +124,31 @@
 
 ### 18. 主题和毛玻璃工程
 本轮已检查两张用户截图、原版 CameraLayout 的 ViewGroup / TextureView 结构和用户自己的 Adaptive-Frosted-Glass 研究仓库。尚未更改 UI 运行代码，也未集成 BlurView/Haze/Backdrop。
+
+## 当前分支补丁后的状态（2026-12-20）
+
+旧审计章节保留为问题版基线；本节描述当前代码提交后的状态。
+
+### 已改代码
+1. prototype/CameraVideoSession.kt：接收原 CameraController；复用原 applyCommon/applyZoom；增加 live request update；录像 flash OFF/AUTO/TORCH 映射。
+2. prototype/VideoRecordingController.kt：透传原 controller；增加 control update 和 encoded stats。
+3. video-patch/VideoPatchApplication.kt：静态控制 bridge、活动实例身份检查、严格 profile 选择、预览尺寸设置、Sensor/MP4 FPS 分开显示。
+4. prototype/CameraFpsPolicy.kt：预览 SurfaceTexture 的 FPS range/输出帧时长选择。
+5. prototype/VideoControlPolicy.kt：纯策略函数及其测试。
+6. prototype/VideoRecorder.kt：统计真正写入 MP4 的 H.264 samples 和 PTS。
+7. build-hasslekam-62-video.yml：编译 helper 并将状态通知 hook 插入原 updatePreview。
+8. prototype-compile.yml：当前 feature branch 也会执行 Kotlin compile、JVM tests、Android Lint 和 debug assemble。
+
+### 原版入口已核对
+- 原版 Smali 包含 applyCommon(CaptureRequest.Builder)、applyZoom(CaptureRequest.Builder)、getFlashMode()I 和 updatePreview()V。
+- applyCommon/applyZoom 私有实例方法参数为 CaptureRequest.Builder；getFlashMode 为公开 int getter。
+- updatePreview hook 位于 previewBuilder/session null checks 之前。
+- 三次原版 APK build 成功证明 DEX 编译、Smali 修改、重打包和签名步骤可通过；仍不等同于手机运行时行为已验证。
+
+### 尚未完成或未验证
+- 反射在目标手机上的运行行为未知。
+- touch focusAt 单次 AF_TRIGGER_START 未单独迁移。
+- 录像中 zoom/EV/MF/shutter/ISO/WB 实际画面、Torch 物理行为和恢复状态需真机验证。
+- EIS 防抖效果、OIS、音画偏差与长录制热稳态未验证。
+- 外部解析最终 MP4 PTS 尚未完成。
+- 本轮未修改任何 UI 主题、毛玻璃材质、按钮图标或布局。

@@ -106,3 +106,59 @@
 
 ## 最终设备验收
 源码、JVM tests、Android Lint、APK build 和真机验收分别报告。任何未在目标设备实测的音画偏差、60fps、闪光灯状态、EIS/OIS 和玻璃动态效果都要写明“未验证”。
+
+## 2026-12-20：录像修复提交与跨对话交接更新
+
+### 运行代码提交
+1. 39b42a51e606ccd3b5b4ecd045ec6f2139b9ee82：原相机控制状态桥接与录像闪光灯语义。
+2. 43eb916334ff7c3d588ac38fe5d63188d02c2efe：严格帧率策略、多输出最短帧间隔检查、MP4 样本 PTS 统计。
+3. 10b0c5a0daf12a790d3f75bad139ddee7c3890c8：修正 4K30 上限为 30 的可变范围兼容。
+4. 12ca97ea80aa04522c1f2473545b3d9bd1b72723：更新 APK 构建说明，并把当前功能分支加入 Kotlin/JVM/Android Lint 验证工作流。
+
+### 文件级变化、代码代表什么、为什么修改
+
+| 文件 | 本轮修改 | 代表什么 / 修改原因 |
+|---|---|---|
+| prototype/CameraVideoSession.kt | 接收 originalCameraController；反射调用原版 applyCommon/applyZoom；增加 updateOriginalControls；Flash mode 0/1 -> OFF，mode 2 -> TORCH | 让原照片控制逻辑进入录像 request；更新同一 Session，不释放编码 Surface |
+| prototype/VideoRecordingController.kt | 透传原相机控制器；增加 controls update 转发；保存最终编码统计 | 作为录像状态机与 Camera2 Session/编码器之间的控制桥 |
+| video-patch/VideoPatchApplication.kt | 静态 bridge、当前控制器身份判定、严格 profile 选择、预览 buffer 尺寸、Sensor/MP4 FPS 分开显示 | 将原 UI 更新连接到新录像 Session；拒绝不合规格的帧率组合 |
+| prototype/CameraFpsPolicy.kt | 支持 target FPS，选择 SurfaceTexture 预览尺寸并检查最短帧时长 | 预览输出也约束 Camera2 同时输出组合，不能只检查编码器 |
+| prototype/VideoControlPolicy.kt（新增） | Flash、exact FPS、capped FPS、输出时长与 PTS FPS 纯策略 | 抽离可单测的判断逻辑 |
+| prototype/VideoRecorder.kt | 对成功写入 muxer 的 H.264 sample 统计 PTS、sample count、有效 FPS、P50/P95 和长间隔 | 最终 MP4 真实帧率要来自实际文件样本 |
+| prototype-compile/.../VideoControlPolicyTest.kt（新增） | 闪光灯、帧率范围、输出时长与 PTS 算法测试 | 防止 AUTO 变 Torch、[30,60] 冒充固定 60 |
+| build-hasslekam-62-video.yml | helper DEX 编译与原 CameraController.updatePreview Smali hook | 原 UI 参数变化要通知活动录像 Session |
+| prototype-compile.yml | 当前 feature branch 加入 push 验证 | 确保新分支也执行 compile/tests/lint/assemble |
+
+### 原版 6.2 方法签名复核
+- 原版 Smali 存在 applyCommon(CaptureRequest.Builder)、applyZoom(CaptureRequest.Builder)、getFlashMode()I 和 updatePreview()V；当前 Kotlin 反射名称/参数与原版一致。
+- updatePreview hook 位于 previewBuilder/session 空值判断之前。
+- 这证明方法名、参数和插入位置匹配原版 APK；反射真实运行和 HAL 接受状态仍需目标手机验证。
+
+### 三次原版 APK 构建
+| GitHub Actions run | 对应改动 | 结果 |
+|---|---|---|
+| 50644831644 | 控制桥接与闪光灯 | success |
+| 50645386365 | 严格帧率、多输出预览选择、MP4 PTS | success |
+| 50645550278 | 4K30 upper=30 兼容边界 | success |
+- 最新已构建 APK Artifact ID：17373119579。
+- Artifact 页面：https://github.com/q15040934511-commits/ha-su-/actions/runs/50645550278/artifacts/17373119579。
+- APK 大小 8,152,246 bytes；SHA-256 329a6986106909108ba466b6e5541df04e9f54461caed911d8a9972bad652c45。
+- 包名 com.xpanmode.app.cn.video，可与原版并存。
+
+### 最新 CI 验证状态（commit 12ca97ea 触发）
+- run 50646250156：Android Camera Source Build；待确认 Kotlin compile、JVM tests、Lint 与 debug assemble 最终结果。
+- run 50646250058：更新说明后的原版 APK build；待确认最终结果。
+- run 50646250050：原版 UI 渲染细节检查，success。
+- queued/in_progress 不能写成通过；下一对话必须重新读取结果。
+
+### 当前明确未完成
+- 没有在用户手机测试新 APK。
+- 触屏 focusAt 的单次 AF_TRIGGER_START 还未迁移到新 Session；目前只同步 AF/AE 区域并采用 CONTINUOUS_VIDEO（如设备支持）。
+- 变焦、EV、手动快门/ISO、MF、WB、Torch 的画面效果和状态恢复仍待真机确认。
+- 1080p60、4K30 的真实 Sensor FPS 与 MP4 FPS 已有独立统计，但目标机实际值未知，尚未外部抽取 MP4 核对。
+- EIS request/result 可读但防抖画面未验证；OIS 没有独立实现。
+- 音画时间线有代码策略，但目标手机偏差和长时间漂移未测。
+- 本轮没有改 CameraLayout、DrawerView、PalettePanel、主题 Drawable/颜色/布局；没有集成毛玻璃库。
+
+### 新对话第一步
+先确认 run 50646250156 和 50646250058；若 build 通过，再安装最新 APK 做真机测试。若控制失败，根据日志区分 setter、Smali hook、反射、CaptureResult 和画面效果，做小范围修复，不要直接重写整个相机 UI。

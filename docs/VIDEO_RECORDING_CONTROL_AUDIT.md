@@ -241,3 +241,43 @@
 ## 8. 当前结论
 
 目前录像音视频编码结构和相机 Session 生命周期框架已经搭建；照片瞬间捕捉经用户真机确认成功。用户反馈的录像控制故障与源码审计相符：原版控制器继续更新已关闭 Session，而新视频 request 没有读取原控制状态。变焦、EV、MF/手动曝光、WB、闪光灯尚未接通；EIS 部分接入；固定 60fps 选择和端到端编码 FPS 验证还不合格。下一阶段必须先完成控制桥接和严格的多输出帧率判定，再生成新的测试 APK。
+
+## 9. 当前分支实现状态更新（2026-12-20）
+
+前文第 3–8 节描述的是问题版 APK 的历史基线。以下为代码补丁提交后的最新状态；源码已实现不代表真机已验证。
+
+### 控制桥接已进入代码
+- CameraVideoSession 接收原 CameraController 对象。
+- 新建 TEMPLATE_RECORD request 时，normal recording 路径复用原版 applyCommon(builder) 和 applyZoom(builder)。
+- 原版 updatePreview() Smali hook 在原 previewBuilder/session 空值判断之前通知 VideoPatchApplication。
+- bridge 用对象身份确认更新来自当前录像对应的原控制器，再经 VideoRecordingController -> CameraVideoSession 在 cameraHandler 更新 repeating request。
+- 变焦、EV、手动快门/ISO、MF、WB、AF/AE regions 现在都有明确的 request 写入路径；普通录像中非手动 AF 尽量采用 CONTINUOUS_VIDEO。
+- 手动对焦 AF_OFF 会保留。
+
+### 对焦专项边界
+触屏 focusAt 的单次 AF_TRIGGER_START 尚未单独迁移到新 Session。AF/AE 区域会通过 applyCommon 应用，录像自动对焦尽可能用 CONTINUOUS_VIDEO，但点击对焦的最终扫描行为不能保证。若真机 tap-to-focus 仍无响应，下一步需将单次 AF_TRIGGER_START 发送到当前正常录像 Session，然后恢复 repeating request。
+
+### 闪光灯状态更新
+| 原版 flashMode | 原始语义 | 当前录像 request |
+|---|---|---|
+| 0 | OFF | FLASH_MODE_OFF |
+| 1 | PHOTO AUTO / 单次 pulse | FLASH_MODE_OFF，禁止照片脉冲残留为录像常亮 |
+| 2 | 持续 Torch | 设备公开 FLASH_INFO_AVAILABLE 时 FLASH_MODE_TORCH |
+录像中的模式变化通过 updatePreview hook 更新当前录像 request，不重建 Session。停止后仍需验证原照片状态、Torch 关闭和异常恢复。
+
+### 当前帧率规则
+- 普通 1080p60：必须 normal AE range exact [60,60]；拒绝 [30,60]；不再用受限 high-speed Session 伪装为普通可控录像兜底。
+- 普通 4K30：优先 exact [30,30]；若没有 exact，允许 lower<=30 且 upper==30 的区间（例如 [15,30]）；拒绝 [30,60]。
+- 录像 profile 检查 MediaCodec 编码输出和 SurfaceTexture 预览输出最短帧间隔；预览尺寸单独选择并在新 Session 前设置 TextureView SurfaceTexture buffer。
+- 若设备输出能力未知或时长不符合目标帧预算，profile 按保守原则拒绝，不用编码器单独支持来假称组合支持。
+
+### 帧率测量
+- CameraPreviewFpsMonitor：Camera2 SENSOR_TIMESTAMP，测 camera cadence。
+- VideoRecorder：视频样本成功写入 MediaMuxer 后记录最终 MP4 PTS、sampleCount、first/last PTS、effective FPS、P50/P95 interval 和超大间隔数。
+- 结束提示分别显示 Camera2 sensor FPS 与 MP4 encoded FPS，不把前者冒充文件帧率。
+
+### CI 证据与设备边界
+- 三次原版 APK builds success：50644831644、50645386365、50645550278。
+- 最新已构建 APK Artifact：17373119579；SHA-256 329a6986106909108ba466b6e5541df04e9f54461caed911d8a9972bad652c45。
+- run 50646250156 与 50646250058 是 12ca97ea 后的验证任务，最终状态待读取。
+- 当前没有用户设备的录像控制、Torch、真实 60fps、EIS/OIS 或音画同步验证。
