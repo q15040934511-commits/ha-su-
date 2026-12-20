@@ -70,6 +70,8 @@ class VideoRecordingController(
      * only after onSaved() confirms that muxing completed successfully.
      */
     fun start(file: File, listener: Listener): Boolean {
+        // Never let a failed prepare() cleanup delete a pre-existing user file.
+        if (file.exists()) return false
         synchronized(lock) {
             if (disposed || state != State.IDLE) return false
             state = State.PREPARING
