@@ -272,7 +272,7 @@ internal class AacAudioCapture(
     }
 
     private fun framesToPresentationTimeUs(frames: Long): Long {
-        return frames * 1_000_000L / sampleRate
+        return AacTimestampPolicy.pcmFramesToPresentationTimeUs(frames, sampleRate)
     }
 
     @Synchronized
