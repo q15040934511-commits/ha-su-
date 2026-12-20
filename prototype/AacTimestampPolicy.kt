@@ -19,6 +19,17 @@ internal object AacTimestampPolicy {
         return frameCount * 1_000_000L / sampleRate
     }
 
+    fun realtimeToMonotonicTimestampNs(
+        realtimeTimestampNs: Long,
+        realtimeNowNs: Long,
+        monotonicNowNs: Long
+    ): Long {
+        require(realtimeTimestampNs > 0L)
+        require(realtimeNowNs > 0L)
+        require(monotonicNowNs > 0L)
+        return realtimeTimestampNs - (realtimeNowNs - monotonicNowNs)
+    }
+
     fun createTrackOffsets(
         firstAudioTimestampNs: Long,
         firstCameraTimestampNs: Long
