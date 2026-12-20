@@ -227,6 +227,14 @@ videoController.start(tempMp4File, object : VideoRecordingController.Listener {
 
 ## 8. 编译 / 真机状态
 
-当前研究仓库保存的是独立 Kotlin 原型，没有完整 Android Gradle 工程。当前环境也没有可用于此项目的 Android SDK / Gradle 构建配置。因此本指南和代码尚未通过正式 Gradle 编译、Lint、安装或 iQOO Z9 真机测试。
+当前研究仓库保存的是独立 Kotlin 原型，没有与用户 6.2 APK 完全对应的完整 Android Studio 工程。独立原型已通过 GitHub Actions 的 Android Library Kotlin 编译任务：
 
-后续必须先取得可合法修改且与目标 APK 对应的工程基线，再做完整构建和回归。此处不把“代码写入 GitHub”描述成“已经在原 App 运行”。
+- 工作流：`Kotlin Prototype Compile Check`
+- 任务：`:prototype-compile:compileDebugKotlin`
+- Run：`50607925369`
+- 编译提交：`ea2b2540866c88ec594a1419ec34eba01ef6cb0`
+- 日志结果：`BUILD SUCCESSFUL in 31s`
+
+该任务只编译 `prototype/` 下的 Kotlin 源码，没有执行 APK / AAB 打包。
+
+尚未完成 Android Lint、原应用集成、安装或 iQOO Z9 真机测试。后续仍需取得可合法修改且与目标 APK 对应的工程基线，再做完整构建和回归。此处不把“代码写入 GitHub”描述成“已经在原 App 运行”。
