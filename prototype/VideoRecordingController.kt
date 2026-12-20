@@ -35,7 +35,9 @@ class VideoRecordingController(
     private val fps: Int,
     private val bitRate: Int,
     private val orientationHint: Int = 0,
-    private val physicalCameraId: String? = null
+    private val physicalCameraId: String? = null,
+    private val highSpeed: Boolean = false,
+    private val stabilizationEnabled: Boolean = false
 ) {
     enum class State {
         IDLE,
@@ -49,6 +51,7 @@ class VideoRecordingController(
         fun onStateChanged(state: State)
         fun onStats(stats: CameraPreviewFpsMonitor.Stats)
         fun onFrameFailure(reason: Int) {}
+        fun onStabilizationState(enabled: Boolean?) {}
         fun onSaved(file: File)
         fun onError(message: String, cause: Throwable? = null)
     }
@@ -139,6 +142,9 @@ class VideoRecordingController(
                     cameraHandler = cameraHandler,
                     callbackExecutor = callbackExecutor,
                     physicalCameraId = physicalCameraId,
+                    highSpeed = highSpeed,
+                    highSpeedSize = if (highSpeed) android.util.Size(width, height) else null,
+                    stabilizationEnabled = stabilizationEnabled,
                     targetFps = fps,
                     onBeforeRepeating = {
                         videoRecorder.startAudioCapture()
@@ -188,6 +194,11 @@ class VideoRecordingController(
                             if (state == State.RECORDING) listener else null
                         } ?: return
                         callbackExecutor.execute { target.onFrameFailure(reason) }
+                    }
+
+                    override fun onStabilizationState(enabled: Boolean?) {
+                        val target = synchronized(lock) { listener } ?: return
+                        callbackExecutor.execute { target.onStabilizationState(enabled) }
                     }
 
                     override fun onError(message: String, cause: Throwable?) {
