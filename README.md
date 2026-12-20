@@ -5,7 +5,7 @@
 ## 当前应用结构
 
 - app/：真正的 Android Application 模块，含 Manifest、权限声明、原生 Activity、TextureView 预览与拍照/录像入口。
-- prototype/：Camera2 生命周期、照片质量、ImageReader、AAC/H.264 编码和 MP4 封装的共享 Kotlin 实现。
+- prototype/：Camera2 生命周期、照片质量、JPEG/DNG 媒体库发布、AAC/H.264 编码和 MP4 封装的共享 Kotlin 实现。
 - prototype-compile/：独立原型编译与 JVM 单元测试模块，方便在应用接入前先验证核心代码。
 - docs/CODE_AUDIT.md：前几阶段的代码冲突、修复记录与当前边界。
 
@@ -17,6 +17,7 @@
 - 1080p60 H.264 + 48kHz AAC-LC 录像源码，两个编码轨道写入同一个 MP4 muxer。
 - 麦克风运行时权限检查；用户拒绝麦克风权限时不启动录像。
 - 照片/录像 Session 切换、后台关闭与恢复、错误清理和临时文件所有权保护。
+- JPEG/DNG 照片发布到系统 Pictures/Hassle Kam 相册；MP4 发布到 Movies/Hassle Kam。
 
 ## AAC 与音画时间线
 
