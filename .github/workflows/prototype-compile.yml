@@ -54,5 +54,8 @@ jobs:
       - name: Compile Kotlin prototype sources only
         run: gradle :prototype-compile:compileDebugKotlin --no-daemon
 
+      - name: Run JVM unit tests
+        run: gradle :prototype-compile:testDebugUnitTest --no-daemon
+
       - name: Run Android Lint
         run: gradle :prototype-compile:lintDebug --no-daemon
