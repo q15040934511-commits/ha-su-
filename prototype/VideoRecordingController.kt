@@ -279,14 +279,13 @@ class VideoRecordingController(
         if (!shouldClean) return
 
         notifyState(State.ERROR)
-        val (session, activeRecorder, file) = synchronized(lock) {
-            Triple(cameraSession, recorder, outputFile)
+        val (session, activeRecorder) = synchronized(lock) {
+            cameraSession to recorder
         }
 
         val finishCleanup = {
             worker.execute {
                 try { activeRecorder?.abort() } catch (_: Exception) {}
-                try { file?.delete() } catch (_: Exception) {}
 
                 val target = synchronized(lock) {
                     val currentListener = listener
