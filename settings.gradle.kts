@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ha-su-camera-prototypes"
-include(":prototype-compile")
+include(":prototype-compile", ":app")
