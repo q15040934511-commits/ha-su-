@@ -1,10 +1,11 @@
 plugins {
     id("com.android.library")
+    id("org.jetbrains.kotlin.android")
 }
 
 android {
     namespace = "com.xpanmode.prototypecompile"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 29
@@ -15,9 +16,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
     sourceSets.named("main") {
-        // Compile the independent Kotlin prototypes directly from the repo.
-        // No application module or APK task is part of this harness.
-        kotlin.directories += "../prototype"
+        // The Android Kotlin plugin compiles Kotlin files from this source dir.
+        // No app module exists and no APK is assembled by the CI task.
+        java.srcDir("../prototype")
     }
 }
