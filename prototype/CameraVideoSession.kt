@@ -94,6 +94,7 @@ class CameraVideoSession(
 
                         override fun onClosed(session: CameraCaptureSession) {
                             if (captureSession === session) captureSession = null
+                            if (isStopping) finishStopCallback()
                         }
                     }
                 )
