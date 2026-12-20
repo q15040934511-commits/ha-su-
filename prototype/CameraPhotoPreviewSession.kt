@@ -46,6 +46,9 @@ class CameraPhotoPreviewSession(
     private val fpsMonitor = CameraPreviewFpsMonitor(targetFps)
     @Volatile private var currentSession: CameraCaptureSession? = null
     private var started = false
+    private var configurationPending = false
+    private var closeRequested = false
+    private var closeCompletion: (() -> Unit)? = null
     private var listener: Listener? = null
 
     fun start(listener: Listener) {
@@ -80,20 +83,31 @@ class CameraPhotoPreviewSession(
                     cameraExecutor,
                     object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(session: CameraCaptureSession) {
+                            configurationPending = false
                             currentSession = session
+                            if (closeRequested) {
+                                try { session.close() } catch (_: Exception) {
+                                    currentSession = null
+                                    finishCloseCallback()
+                                }
+                                return
+                            }
                             startPreviewRepeating(session, listener)
                         }
 
                         override fun onConfigureFailed(session: CameraCaptureSession) {
+                            configurationPending = false
                             try { session.close() } catch (_: Exception) {}
                             dispatchError(
                                 listener,
                                 "Camera2 could not configure the photo preview output combination."
                             )
+                            if (closeRequested) finishCloseCallback()
                         }
 
                         override fun onClosed(session: CameraCaptureSession) {
                             if (currentSession === session) currentSession = null
+                            if (closeRequested) finishCloseCallback()
                         }
                     }
                 )
@@ -108,9 +122,12 @@ class CameraPhotoPreviewSession(
                     }
                 }
 
+                configurationPending = true
                 cameraDevice.createCaptureSession(config)
             } catch (t: Throwable) {
+                configurationPending = false
                 dispatchError(listener, "Unable to create photo preview session.", t)
+                if (closeRequested) finishCloseCallback()
             }
         }
     }
@@ -173,19 +190,40 @@ class CameraPhotoPreviewSession(
         } catch (t: Throwable) {
             dispatchError(target, "Unable to start the photo preview repeating request.", t)
             try { session.close() } catch (_: Exception) {}
-            currentSession = null
         }
     }
 
     fun currentSession(): CameraCaptureSession? = currentSession
 
-    fun close() {
+    fun close(onClosed: () -> Unit = {}) {
         cameraHandler.post {
+            if (closeRequested) {
+                if (closeCompletion == null) closeCompletion = onClosed
+                return@post
+            }
+            closeRequested = true
+            closeCompletion = onClosed
+            if (configurationPending) return@post
+
             val session = currentSession
-            currentSession = null
-            try { session?.stopRepeating() } catch (_: Exception) {}
-            try { session?.close() } catch (_: Exception) {}
+            if (session == null) {
+                finishCloseCallback()
+                return@post
+            }
+            try { session.stopRepeating() } catch (_: Exception) {}
+            try {
+                session.close()
+            } catch (_: Exception) {
+                currentSession = null
+                finishCloseCallback()
+            }
         }
+    }
+
+    private fun finishCloseCallback() {
+        val callback = closeCompletion ?: return
+        closeCompletion = null
+        callbackExecutor.execute(callback)
     }
 
     private fun dispatchError(
