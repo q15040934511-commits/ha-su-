@@ -290,9 +290,9 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         if (coordinator == null) {
             releasePreviewSurface()
         }
-        // Returning true keeps SurfaceTexture ownership with this Activity.
-        // It is released by releasePreviewSurface() after Camera2 closes.
-        return true
+        // Returning false keeps SurfaceTexture ownership with this Activity.
+        // The app releases it only after Camera2 confirms the session is closed.
+        return false
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
