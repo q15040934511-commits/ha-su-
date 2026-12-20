@@ -21,9 +21,9 @@
 
 ## AAC 与音画时间线
 
-AAC 输入时间戳按 48kHz PCM 帧数换算成微秒，视频首帧时间戳归零；麦克风在 Camera2 repeating request 前启动，停止时先结束 AAC 输入，再结束视频编码并封装 MP4。
+AAC PTS 由 48kHz PCM 帧数生成；首批 PCM 和 Camera2 第一帧分别采集真实时钟锚点，再映射到同一个 MP4 时间原点。REALTIME 相机源匹配 BOOTTIME；UNKNOWN 相机源匹配 MONOTONIC。Android 13 及以上根据相机时间戳源选择 SENSOR 或 MONOTONIC 输出基准；Android 10–12 对 REALTIME 相机时间戳执行 BOOTTIME 到 MONOTONIC 的偏移换算。麦克风在 Camera2 repeating request 前启动，停止时先结束 AAC 输入，再结束视频编码并封装 MP4。
 
-这是源码层的时间线同步设计，不等同于已经在 iQOO Z9 上实测通过音画同步。不同设备的音频输入延迟、相机传感器时间基准和编码器行为仍需要最终设备验收。
+这是源码层的时钟对齐实现，不等同于已经在 iQOO Z9 上实测通过音画同步。设备输入延迟、编码器时间戳行为和长时间时钟漂移仍需要最终设备验收。
 
 ## 自动构建
 
@@ -41,7 +41,7 @@ gradle :app:assembleDebug --no-daemon
 
 ## 当前测试边界
 
-- JVM 单元测试覆盖照片方向、预览时间戳统计和 AAC PCM 时间戳换算。
+- 12 项 JVM 单元测试覆盖照片方向、预览时间戳统计、AAC PCM 时间戳换算、轨道共同原点和 REALTIME/ MONOTONIC 时钟转换。
 - CI 可以验证 Kotlin 编译、Lint 和 Debug APK 组装。
 - CI 不会验证手机摄像头真实画面、真实录音效果、MP4 播放兼容性或实际音画偏差。
 - 目标设备验收统一放在源码阶段完成之后；不把 30 秒、2 分钟或 10 分钟帧率跑分作为当前代码开发的前置条件。
