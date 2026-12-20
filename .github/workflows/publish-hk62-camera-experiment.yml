@@ -1,0 +1,52 @@
+name: Publish Hassle Kam 6.2 Camera Experiment
+
+on:
+  push:
+    branches:
+      - feature/hk62-video-profiles-60fps
+    paths:
+      - ".github/workflows/publish-hk62-camera-experiment.yml"
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Download the verified camera experiment APK
+        uses: actions/download-artifact@v4
+        with:
+          name: HassleKam-6.2-Video-Test
+          path: release-files
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 50639009721
+
+      - name: Verify the APK and report
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s release-files/HassleKam-6.2-Video-Test.apk
+          test -s release-files/测试包说明.md
+          unzip -t release-files/HassleKam-6.2-Video-Test.apk | tail -2
+          sha256sum release-files/HassleKam-6.2-Video-Test.apk
+
+      - name: Publish a permanent GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="v6.2-camera-experiment-2026-12-20"
+          gh release create "$TAG" \
+            "release-files/HassleKam-6.2-Video-Test.apk#Hassle Kam 6.2 相机实验包 APK" \
+            "release-files/测试包说明.md#实验包说明" \
+            --target "$GITHUB_SHA" \
+            --title "Hassle Kam 6.2 · 相机实验版" \
+            --notes "本实验包在原 Hassle Kam 6.2 界面和照片流程上接入：显影瞬间捕获、EIS 防抖请求与状态回读、1080p60 普通/受限高帧率录像路径。桌面显示名称为 Hassle Kam。需要在目标 vivo 手机上验证实际录像帧率、防抖效果、显影瞬间照片和相册刷新；编译成功不代表已经完成真机验收。" \
+            --prerelease
