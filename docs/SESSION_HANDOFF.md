@@ -114,3 +114,7 @@ Purpose: validation workflow and accurate build notes.
 - No four theme implementation, no Settings theme entry, no borderless UI yet.
 - No user phone tests on the new APK.
 - No invented answer to the unknown three material forms.
+## 11. Mature video architecture comparison
+- Read docs/VIDEO_ARCHITECTURE_CASE_STUDIES.md before choosing another recording architecture.
+- It compares official Android Camera2/CameraX samples, Google Jetpack Camera App, Open Camera, FadCam and WebRTC with fixed source commits and specific classes/methods.
+- It documents which patterns are adopted (single source-of-truth controls, repeating request update, exact fps policy, CameraX feature-combination query, muxed sample PTS) and which approaches are too loose (range upper>=target as fixed FPS).

@@ -67,3 +67,5 @@
 - Fixes include original camera control bridge, video Torch mapping, strict 60fps/4K30 range policy, preview/encoder duration checks and MP4 sample PTS statistics.
 - Feature branch Kotlin/test/lint run 50646250156 and refreshed APK build run 50646250058 need a final status check.
 - No target-device tests yet. Read docs/SESSION_HANDOFF.md before continuing.
+## 成熟录像架构参考
+- [录像架构案例对照研究](docs/VIDEO_ARCHITECTURE_CASE_STUDIES.md)：Google Camera Samples、Jetpack Camera App、Open Camera、FadCam、WebRTC 的具体源码做法与采用/不采用理由。

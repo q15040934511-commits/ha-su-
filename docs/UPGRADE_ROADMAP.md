@@ -65,3 +65,5 @@
 - [ ] 最新 APK build notes 更新后的 APK build 最终结果（run 50646250058 待读）。
 - [ ] 用户手机验证 zoom/EV/MF/ISO/shutter/WB/Torch/FPS/EIS/音画同步。
 - [ ] 主题 UI、毛玻璃、设置页主题选择、无框主题尚未修改运行代码，仍属 P1。
+## Video case-study reference
+Before modifying the recording architecture again, read docs/VIDEO_ARCHITECTURE_CASE_STUDIES.md. It provides specific source paths, fixed commit references and adoption decisions for the official Android camera samples, Jetpack Camera App, Open Camera, FadCam and WebRTC.
