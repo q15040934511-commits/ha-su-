@@ -1,0 +1,61 @@
+name: Inspect Hassle Kam 6.2 Render Details
+
+on:
+  push:
+    branches:
+      - feature/hk62-video-profiles-60fps
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download and inspect original APK
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/Bai-2008/Hassle-Kam-CN/4dd5c4752a9a9e4e62d7c735a30a9e074ba6af6b/Hassle-Kam-6.2-CN.apk" -o /tmp/base.apk
+          curl -fsSL "https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar" -o /tmp/apktool.jar
+          java -jar /tmp/apktool.jar d -f /tmp/base.apk -o /tmp/decoded >/dev/null
+          MAIN=$(find /tmp/decoded -path '*smali*' -name MainActivity.smali | head -1)
+          CAM=$(find /tmp/decoded -path '*smali*' -name CameraController.smali | head -1)
+          UI=$(find /tmp/decoded -path '*smali*' -name CameraLayout.smali | head -1)
+          echo "===== APP LABELS ====="
+          grep -RniE 'app_name|Hassle Kam' /tmp/decoded/res/values* | head -100 || true
+          echo "===== MAIN ACTIVITY SHUTTER REFERENCES ====="
+          grep -n -B 45 -A 100 'getShutter()' "$MAIN" | head -900 || true
+          echo "===== MAIN ACTIVITY CAPTURE/SAVE METHODS ====="
+          grep -E '^\.method .* (take|shoot|capture|photo|save|process|onClick|onRequestPermissionsResult)' "$MAIN" | head -200 || true
+          echo "===== CAMERA CONTROLLER ALL METHODS ====="
+          grep -E '^\.method ' "$CAM" | head -300 || true
+          echo "===== CAMERA CONTROLLER PHOTO PROCESS REFERENCES ====="
+          grep -nE 'ImageReader|onImageAvailable|Image;->|jpegReader|LiveArt|onSaved|setOnImageAvailableListener|compressToJpeg' "$CAM" | head -260 || true
+          echo "===== CAMERA LAYOUT ACCESSORS ====="
+          grep -E '^\.field|^\.method public final get(Texture|Fx|HqFx|Proc|Fly|Shutter)' "$UI" | head -120
+          echo "===== SHUTTER AND EFFECT VIEW METHODS ====="
+          for cls in ShutterFxView HqFxView ProcTimerView SaveFlyView CurtainView; do
+            f=$(find /tmp/decoded/smali* -name "$cls.smali" | head -1)
+            echo "===== $cls $f ====="
+            if [ -n "$f" ]; then
+              grep -E '^\.field|^\.method ' "$f" | head -220
+              cat "$f"
+            fi
+          done
+          echo "===== FILTER / INVERT IMPLEMENTATION REFERENCES ====="
+          grep -RInE 'ColorMatrixColorFilter|PorterDuffColorFilter|setColorFilter|INVERT|invert|negative|colorMatrix' /tmp/decoded/smali* 2>/dev/null | head -320 || true
+          mkdir -p /tmp/inspect
+          cp "$MAIN" "$CAM" "$UI" /tmp/inspect/
+          for cls in ShutterFxView HqFxView ProcTimerView SaveFlyView CurtainView; do
+            f=$(find /tmp/decoded/smali* -name "$cls.smali" | head -1)
+            [ -z "$f" ] || cp "$f" /tmp/inspect/
+          done
+          cp /tmp/decoded/res/values/strings.xml /tmp/inspect/strings.xml 2>/dev/null || true
+      - name: Upload original UI and processing smali
+        uses: actions/upload-artifact@v4
+        with:
+          name: HassleKam-6.2-render-inspection
+          path: /tmp/inspect/
+          if-no-files-found: warn
+          retention-days: 7
