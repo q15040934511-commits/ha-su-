@@ -32,6 +32,11 @@ jobs:
         with:
           packages: "platforms;android-34"
 
+      - name: Set up compatible Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
       - name: Install APK build tools
         run: |
           set -euo pipefail
