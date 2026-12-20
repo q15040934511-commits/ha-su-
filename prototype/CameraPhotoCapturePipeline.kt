@@ -230,9 +230,10 @@ class CameraPhotoCapturePipeline private constructor(
     private fun failCapture(message: String, cause: Throwable? = null) {
         val target = activeListener
         val file = outputFile
+        val reserved = outputFileReserved
         pendingRawImage?.close()
         clearPendingCapture()
-        if (file != null && outputFileReserved) {
+        if (file != null && reserved) {
             try { file.delete() } catch (_: Exception) {}
         }
         if (target != null) dispatchError(target, message, cause)
