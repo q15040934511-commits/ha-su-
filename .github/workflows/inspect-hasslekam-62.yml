@@ -49,3 +49,16 @@ jobs:
           if [ -n "$CAM" ]; then
             grep -E '^\.field .* (device|session|previewSurface|chars|physicalId|handler)|^\.method .* (open|close|createSession)' "$CAM" | head -100
           fi
+
+      - name: Package exact source and decompiled class references for local inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: original-hasslekam-62-source-inspection
+          path: |
+            /tmp/source.zip
+            /tmp/base.apk
+            /tmp/decoded/smali_classes3/com/xpanmode/app/MainActivity.smali
+            /tmp/decoded/smali_classes3/com/xpanmode/app/CameraController.smali
+            /tmp/decoded/smali_classes3/com/xpanmode/app/CameraLayout.smali
+            /tmp/decoded/smali_classes3/com/xpanmode/app/ShutterButton.smali
+          if-no-files-found: warn
