@@ -356,7 +356,6 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         }
         val indicator = View(activity).apply {
             background = rounded(ORANGE, dp(activity, 9))
-            elevation = dp(activity, 1).toFloat()
         }
         track.addView(indicator, FrameLayout.LayoutParams(1, dp(activity, 42), Gravity.TOP or Gravity.LEFT))
 
