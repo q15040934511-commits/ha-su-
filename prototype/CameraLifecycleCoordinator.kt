@@ -79,6 +79,7 @@ class CameraLifecycleCoordinator(
     private var closeCallbackSent = false
     private var cameraCloseStarted = false
     private var photoTransitionPending = false
+    private var hostResumePending = false
     private var disposed = false
     private var generation = 0
 
@@ -109,6 +110,7 @@ class CameraLifecycleCoordinator(
             closeCallbackSent = false
             cameraCloseStarted = false
             photoTransitionPending = false
+            hostResumePending = false
             val openGeneration = ++generation
             setState(State.OPENING)
 
@@ -225,7 +227,10 @@ class CameraLifecycleCoordinator(
 
     /** Call from the host Activity/Fragment when its camera UI stops. */
     fun onHostStopped() {
-        close()
+        cameraHandler.post {
+            hostResumePending = false
+            close()
+        }
     }
 
     /**
@@ -234,11 +239,18 @@ class CameraLifecycleCoordinator(
      */
     fun onHostResumed() {
         cameraHandler.post {
-            if (disposed || state != State.CLOSED) return@post
-            val id = lastCameraId ?: return@post
-            val target = listener ?: return@post
-            open(id, photoFormat, target)
+            if (disposed) return@post
+            hostResumePending = true
+            reopenAfterHostResumeIfReady()
         }
+    }
+
+    private fun reopenAfterHostResumeIfReady() {
+        if (!hostResumePending || disposed || state != State.CLOSED) return
+        val id = lastCameraId ?: return
+        val target = listener ?: return
+        hostResumePending = false
+        open(id, photoFormat, target)
     }
 
     /** Switches between JPEG and RAW/DNG while preserving the open device. */
@@ -643,6 +655,7 @@ class CameraLifecycleCoordinator(
             val target = listener
             if (target != null) callbackExecutor.execute { target.onClosed() }
         }
+        cameraHandler.post { reopenAfterHostResumeIfReady() }
     }
 
     private fun chooseFpsRange(
