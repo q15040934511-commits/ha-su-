@@ -298,13 +298,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             labels = listOf("照片", "录像"),
             selectedIndex = if (isVideoMode(activity)) 1 else 0
         ) { index ->
-            val video = index == 1
-            setVideoMode(activity, video)
-            Toast.makeText(
-                activity,
-                if (video) "已切换为录像模式。" else "已切换为照片模式。",
-                Toast.LENGTH_SHORT
-            ).show()
+            setVideoMode(activity, index == 1)
         }
         card.addView(title)
         card.addView(hint)
@@ -448,10 +442,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
     private fun toggleRecording(activity: Activity) {
         val controller = activeController
         when (controller?.state) {
-            VideoRecordingController.State.RECORDING -> {
-                Toast.makeText(activity, "正在保存录像…", Toast.LENGTH_SHORT).show()
-                controller.stop()
-            }
+            VideoRecordingController.State.RECORDING -> controller.stop()
             VideoRecordingController.State.PREPARING,
             VideoRecordingController.State.STOPPING -> {
                 Toast.makeText(activity, "相机正在处理，请稍候。", Toast.LENGTH_SHORT).show()
@@ -684,11 +675,6 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                 }
             }, 650L)
         }
-        Toast.makeText(
-            activity,
-            "正在切换录像会话：${profile.size.width}×${profile.size.height} · ${profile.fps} FPS",
-            Toast.LENGTH_SHORT
-        ).show()
     }
 
     private fun restoreOriginalPhotoCamera(activity: Activity) {
