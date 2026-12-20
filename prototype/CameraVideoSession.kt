@@ -267,8 +267,17 @@ class CameraVideoSession(
                 session.stopRepeating()
                 if (repeatingSequenceId < 0) finishStopCallback()
             } catch (t: Throwable) {
-                dispatchError(listener, "Unable to stop repeating camera requests.", t)
-                finishStopCallback()
+                dispatchError(listener, "Unable to stop repeating camera requests; closing the session as a fallback.", t)
+                try {
+                    // Closing the session is the safe fallback: it prevents new
+                    // camera buffers reaching the encoder Surface. onClosed()
+                    // completes the pending stop callback.
+                    session.close()
+                } catch (_: Exception) {
+                    captureSession = null
+                    finishStopCallback()
+                    if (closeRequested) finishCloseCallback()
+                }
             }
         }
     }
