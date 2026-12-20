@@ -1,0 +1,51 @@
+name: Inspect Hassle Kam 6.2 Base
+
+on:
+  push:
+    branches:
+      - feature/hasslekam-62-video-test
+    paths:
+      - ".github/workflows/inspect-hasslekam-62.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the exact 6.2 Chinese APK and upstream source archive
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 "https://raw.githubusercontent.com/Bai-2008/Hassle-Kam-CN/4dd5c4752a9a9e4e62d7c735a30a9e074ba6af6b/Hassle-Kam-6.2-CN.apk" -o /tmp/base.apk
+          curl -fL --retry 3 "https://raw.githubusercontent.com/minhdat5122010-dev/XPAN-MODE./17c09688ff445f7c7ed2dfd0c1229a401223a7fc/Xpan-Mode.zip" -o /tmp/source.zip
+          echo "APK sha256:"
+          sha256sum /tmp/base.apk
+          echo "APK entries:"
+          unzip -l /tmp/base.apk | grep -E 'AndroidManifest|classes[0-9]*\\.dex|resources.arsc'
+          echo "SOURCE ZIP entries (first 200):"
+          unzip -l /tmp/source.zip | head -205
+          mkdir -p /tmp/source
+          unzip -q /tmp/source.zip -d /tmp/source
+          echo "Kotlin source candidates:"
+          find /tmp/source -type f \( -name 'MainActivity.kt' -o -name 'CameraController.kt' -o -name 'Prefs.kt' -o -name 'Views.kt' \) -print
+      - name: Decode the APK and inspect its actual package and UI classes
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar -o /tmp/apktool.jar
+          java -jar /tmp/apktool.jar d -f /tmp/base.apk -o /tmp/decoded >/dev/null
+          echo "MANIFEST:"
+          sed -n '1,260p' /tmp/decoded/AndroidManifest.xml
+          echo "MAIN ACTIVITY SMALI:"
+          find /tmp/decoded -path '*smali*' -name 'MainActivity.smali' -print
+          MAIN=$(find /tmp/decoded -path '*smali*' -name 'MainActivity.smali' | head -1)
+          if [ -n "$MAIN" ]; then
+            grep -E '^\.field .* (ui|cam|info|root|surface|ready|resumed)|^\.method .* (onCreate|setupUi|showSettings|takePhoto|onPause|onResume)' "$MAIN" | head -100
+          fi
+          echo "CAMERA CONTROLLER SMALI:"
+          CAM=$(find /tmp/decoded -path '*smali*' -name 'CameraController.smali' | head -1)
+          if [ -n "$CAM" ]; then
+            grep -E '^\.field .* (device|session|previewSurface|chars|physicalId|handler)|^\.method .* (open|close|createSession)' "$CAM" | head -100
+          fi
