@@ -74,6 +74,7 @@ class CameraLifecycleCoordinator(
     private var closeRequested = false
     private var closeCallbackSent = false
     private var cameraCloseStarted = false
+    private var photoTransitionPending = false
     private var disposed = false
     private var generation = 0
 
@@ -101,6 +102,7 @@ class CameraLifecycleCoordinator(
             closeRequested = false
             closeCallbackSent = false
             cameraCloseStarted = false
+            photoTransitionPending = false
             val openGeneration = ++generation
             setState(State.OPENING)
 
@@ -196,9 +198,15 @@ class CameraLifecycleCoordinator(
             }
             if (photoFormat == format) return@post
             setState(State.CONFIGURING_PHOTO)
+            photoTransitionPending = true
             closePhotoResources {
-                photoFormat = format
-                configurePhotoMode()
+                photoTransitionPending = false
+                if (closeRequested) {
+                    finishCloseCamera()
+                } else {
+                    photoFormat = format
+                    configurePhotoMode()
+                }
             }
         }
     }
@@ -262,7 +270,9 @@ class CameraLifecycleCoordinator(
                 return@post
             }
             setState(State.SWITCHING_TO_VIDEO)
+            photoTransitionPending = true
             closePhotoResources {
+                photoTransitionPending = false
                 if (closeRequested) {
                     finishCloseCamera()
                     return@closePhotoResources
@@ -528,7 +538,7 @@ class CameraLifecycleCoordinator(
     }
 
     private fun finishCloseCamera() {
-        if (recordingController != null || cameraCloseStarted) return
+        if (recordingController != null || photoTransitionPending || cameraCloseStarted) return
         val device = cameraDevice
         if (device == null && state == State.OPENING) return
         cameraCloseStarted = true
@@ -555,6 +565,7 @@ class CameraLifecycleCoordinator(
         photoPipeline = null
         recordingController = null
         cameraCloseStarted = false
+        photoTransitionPending = false
         setState(State.CLOSED)
         if (!closeCallbackSent) {
             closeCallbackSent = true
