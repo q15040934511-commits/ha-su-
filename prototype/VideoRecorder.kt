@@ -18,8 +18,8 @@ import java.io.IOException
  *
  * Both encoded tracks are written by one muxer-drain thread. The muxer starts
  * only after both output formats are available, and encoded samples are kept
- * briefly in memory until that point. The first video PTS is normalized to
- * zero; AAC PTS is derived from the number of PCM frames captured.
+ * briefly in memory until that point. AAC and camera timestamps are converted
+ * to a common media origin using the camera-selected system clock domain.
  */
 class VideoRecorder(
     private val context: Context,
@@ -206,7 +206,7 @@ class VideoRecorder(
                 AacTimestampPolicy.realtimeToMonotonicTimestampNs(
                     realtimeTimestampNs = timestampNs,
                     realtimeNowNs = SystemClock.elapsedRealtimeNanos(),
-                    monotonicNowNs = SystemClock.uptimeMillis() * 1_000_000L
+                    monotonicNowNs = System.nanoTime()
                 )
             } else {
                 timestampNs
