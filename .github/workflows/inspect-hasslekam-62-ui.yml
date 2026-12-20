@@ -1,0 +1,36 @@
+name: Inspect Hassle Kam 6.2 UI Hooks
+
+on:
+  push:
+    branches:
+      - feature/hasslekam-62-video-test
+    paths:
+      - ".github/workflows/inspect-hasslekam-62-ui.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download and decode the exact user APK
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/Bai-2008/Hassle-Kam-CN/4dd5c4752a9a9e4e62d7c735a30a9e074ba6af6b/Hassle-Kam-6.2-CN.apk" -o /tmp/base.apk
+          curl -fsSL "https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar" -o /tmp/apktool.jar
+          java -jar /tmp/apktool.jar d -f /tmp/base.apk -o /tmp/decoded >/dev/null
+          MAIN=$(find /tmp/decoded -path '*smali*' -name 'MainActivity.smali' | head -1)
+          CAM=$(find /tmp/decoded -path '*smali*' -name 'CameraController.smali' | head -1)
+          UI=$(find /tmp/decoded -path '*smali*' -name 'CameraLayout.smali' | head -1)
+          SHUT=$(find /tmp/decoded -path '*smali*' -name 'ShutterButton.smali' | head -1)
+          echo "MAIN=$MAIN"
+          echo "MainActivity -> CameraLayout member references:"
+          grep -E 'CameraLayout;->' "$MAIN" | sort -u | head -100
+          echo "CameraLayout=$UI"
+          if [ -n "$UI" ]; then grep -E '^\.field|^\.method public <init>|^\.method .* (get|set)' "$UI" | head -180; fi
+          echo "ShutterButton=$SHUT"
+          if [ -n "$SHUT" ]; then grep -E '^\.field|^\.method public <init>|^\.method .* (get|set)' "$SHUT" | head -100; fi
+          echo "CameraController=$CAM"
+          grep -E '^\.field|^\.method .* (open|close|release|createSession)' "$CAM" | head -100
