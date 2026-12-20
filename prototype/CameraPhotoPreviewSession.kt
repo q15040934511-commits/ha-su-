@@ -97,12 +97,17 @@ class CameraPhotoPreviewSession(
 
                         override fun onConfigureFailed(session: CameraCaptureSession) {
                             configurationPending = false
-                            try { session.close() } catch (_: Exception) {}
+                            currentSession = session
                             dispatchError(
                                 listener,
                                 "Camera2 could not configure the photo preview output combination."
                             )
-                            if (closeRequested) finishCloseCallback()
+                            try {
+                                session.close()
+                            } catch (_: Exception) {
+                                if (currentSession === session) currentSession = null
+                                if (closeRequested) finishCloseCallback()
+                            }
                         }
 
                         override fun onClosed(session: CameraCaptureSession) {
