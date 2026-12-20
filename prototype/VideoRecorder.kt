@@ -47,7 +47,13 @@ class VideoRecorder(
         require(width % 2 == 0 && height % 2 == 0) {
             "YUV encoder dimensions must be even"
         }
-        outputFile.parentFile?.mkdirs()
+        require(bitRate > 0) { "bitRate must be positive" }
+        require(iFrameIntervalSeconds > 0) { "I-frame interval must be positive" }
+        require(!outputFile.exists()) { "Output file already exists; use a fresh temporary filename." }
+        val parent = outputFile.parentFile
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            throw IOException("Unable to create output directory: ${parent.absolutePath}")
+        }
 
         val format = MediaFormat.createVideoFormat(
             MediaFormat.MIMETYPE_VIDEO_AVC, width, height
@@ -61,7 +67,6 @@ class VideoRecorder(
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iFrameIntervalSeconds)
         }
 
-        require(bitRate > 0) { "bitRate must be positive" }
         require(orientationHint in listOf(0, 90, 180, 270)) {
             "orientationHint must be 0, 90, 180, or 270"
         }
@@ -124,8 +129,9 @@ class VideoRecorder(
             outputFile.delete()
             throw IOException("Encoder did not finish the MP4 stream")
         }
-        check(outputFile.exists() && outputFile.length() > 0L) {
-            "MP4 output was not created"
+        if (!outputFile.exists() || outputFile.length() <= 0L) {
+            outputFile.delete()
+            throw IOException("MP4 output was not created or is empty.")
         }
         return outputFile
     }
