@@ -67,4 +67,4 @@
 
 当前已完成的是：上游源码快照的关键路径审查、预览 FPS 选择策略原型、独立 Surface 编码录像原型、集成指南和研究日志。
 
-尚未完成的是：取得可合法修改的完整工程、确认 APK 与源码版本对应关系、将原型接入 CameraController / LensRepository / MainActivity、完成编译与目标手机真机测试。
+尚未完成的是：取得可合法修改且与 6.2 对应的完整工程、确认 APK 与源码版本关系、将原型接入 CameraController / LensRepository / MainActivity、完成 Android Lint 和目标手机真机测试。独立 Kotlin 编译已通过。
