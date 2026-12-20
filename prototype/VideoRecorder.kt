@@ -1,6 +1,7 @@
 package com.xpanmode.app.prototype
 
 import android.content.Context
+import android.hardware.camera2.CameraMetadata
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -27,6 +28,7 @@ class VideoRecorder(
     private val bitRate: Int = 20_000_000,
     private val iFrameIntervalSeconds: Int = 2,
     private val orientationHint: Int = 0,
+    private val cameraTimestampSource: Int = CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN,
     private val onAudioError: (Throwable) -> Unit = {}
 ) {
     private data class PendingSample(
@@ -54,9 +56,13 @@ class VideoRecorder(
     @Volatile private var workerError: Throwable? = null
     @Volatile private var recordingFinished = false
     @Volatile private var audioFailureReported = false
-    private var firstVideoPtsUs: Long? = null
-    private var lastVideoPtsUs = -1L
-    private var lastAudioPtsUs = -1L
+    @Volatile private var firstAudioCaptureTimestampNs: Long? = null
+    @Volatile private var firstCameraCaptureTimestampNs: Long? = null
+    private var trackOffsets: AacTimestampPolicy.TrackOffsets? = null
+    private var lastVideoSourcePtsUs = -1L
+    private var lastAudioSourcePtsUs = -1L
+    private var lastMuxedVideoPtsUs = -1L
+    private var lastMuxedAudioPtsUs = -1L
 
     @Synchronized
     @Throws(IOException::class)
@@ -108,7 +114,10 @@ class VideoRecorder(
                 )
 
             createdVideoCodec = MediaCodec.createByCodecName(codecName)
-            createdAudioCapture = AacAudioCapture(context)
+            createdAudioCapture = AacAudioCapture(
+                context = context,
+                cameraTimestampSource = cameraTimestampSource
+            )
             createdVideoCodec.configure(
                 format,
                 null,
@@ -162,13 +171,33 @@ class VideoRecorder(
         check(worker != null) { "Call start() before starting audio capture." }
         check(!audioCaptureStarted) { "Audio capture already started." }
         val capture = audioCapture ?: error("AAC capture was not prepared.")
-        capture.start { error ->
-            if (!audioFailureReported) {
-                audioFailureReported = true
-                try { onAudioError(error) } catch (_: Exception) {}
+        capture.start(
+            onFailure = { error ->
+                if (!audioFailureReported) {
+                    audioFailureReported = true
+                    try { onAudioError(error) } catch (_: Exception) {}
+                }
+            },
+            onFirstAudioTimestamp = { timestampNs ->
+                if (firstAudioCaptureTimestampNs == null) {
+                    firstAudioCaptureTimestampNs = timestampNs
+                    startMuxerWhenReady()
+                }
             }
-        }
+        )
         audioCaptureStarted = true
+    }
+
+    /**
+     * Receives Camera2's first capture timestamp. It and the audio timestamp
+     * are both mapped to the clock domain selected by camera characteristics.
+     */
+    fun setFirstCameraCaptureTimestampNs(timestampNs: Long) {
+        require(timestampNs > 0L) { "Camera sensor timestamp must be positive." }
+        if (firstCameraCaptureTimestampNs == null) {
+            firstCameraCaptureTimestampNs = timestampNs
+            startMuxerWhenReady()
+        }
     }
 
     /**
@@ -212,6 +241,7 @@ class VideoRecorder(
 
         try {
             while (!videoEos || (audioCaptureStarted && !audioEos)) {
+                startMuxerWhenReady()
                 if (stopRequested.get() && !videoEosSignaled) {
                     video.signalEndOfInputStream()
                     videoEosSignaled = true
@@ -291,17 +321,32 @@ class VideoRecorder(
     }
 
     private fun normalizeVideoPresentationTime(sourcePtsUs: Long): Long {
-        val base = firstVideoPtsUs ?: sourcePtsUs.also { firstVideoPtsUs = it }
-        val relative = (sourcePtsUs - base).coerceAtLeast(0L)
-        val monotonic = relative.coerceAtLeast(lastVideoPtsUs + 1L)
-        lastVideoPtsUs = monotonic
+        val monotonic = sourcePtsUs.coerceAtLeast(lastVideoSourcePtsUs + 1L)
+        lastVideoSourcePtsUs = monotonic
         return monotonic
     }
 
     private fun normalizeAudioPresentationTime(sourcePtsUs: Long): Long {
-        val monotonic = sourcePtsUs.coerceAtLeast(lastAudioPtsUs + 1L)
-        lastAudioPtsUs = monotonic
+        val monotonic = sourcePtsUs.coerceAtLeast(lastAudioSourcePtsUs + 1L)
+        lastAudioSourcePtsUs = monotonic
         return monotonic
+    }
+
+    private fun normalizedSamplePresentationTimeUs(sample: PendingSample): Long {
+        val offsets = trackOffsets ?: throw IOException(
+            "Audio and camera timestamp anchors are not both available."
+        )
+        return when (sample.track) {
+            videoTrack -> AacTimestampPolicy.videoSamplePresentationTimeUs(
+                sample.presentationTimeUs,
+                offsets
+            )
+            audioTrack -> AacTimestampPolicy.audioSamplePresentationTimeUs(
+                sample.presentationTimeUs,
+                offsets
+            )
+            else -> throw IOException("Unknown MP4 track ID: ${sample.track}.")
+        }
     }
 
     private fun writeOrQueueSample(
@@ -320,18 +365,35 @@ class VideoRecorder(
 
     private fun startMuxerWhenReady() {
         if (muxerStarted || !videoFormatReady || !audioFormatReady) return
+        val audioAnchor = firstAudioCaptureTimestampNs ?: return
+        val cameraAnchor = firstCameraCaptureTimestampNs ?: return
+        trackOffsets = AacTimestampPolicy.createTrackOffsets(
+            firstAudioTimestampNs = audioAnchor,
+            firstCameraTimestampNs = cameraAnchor
+        )
+
         muxer!!.start()
         muxerStarted = true
 
-        val ordered = pendingSamples.sortedBy { it.presentationTimeUs }
+        val ordered = pendingSamples.sortedBy(::normalizedSamplePresentationTimeUs)
         pendingSamples.clear()
         ordered.forEach(::writeSample)
     }
 
     private fun writeSample(sample: PendingSample) {
+        val targetPtsUs = normalizedSamplePresentationTimeUs(sample)
+        val monotonicPtsUs = when (sample.track) {
+            videoTrack -> targetPtsUs.coerceAtLeast(lastMuxedVideoPtsUs + 1L).also {
+                lastMuxedVideoPtsUs = it
+            }
+            audioTrack -> targetPtsUs.coerceAtLeast(lastMuxedAudioPtsUs + 1L).also {
+                lastMuxedAudioPtsUs = it
+            }
+            else -> throw IOException("Unknown MP4 track ID: ${sample.track}.")
+        }
         val buffer = java.nio.ByteBuffer.wrap(sample.bytes)
         val info = MediaCodec.BufferInfo().apply {
-            set(0, sample.bytes.size, sample.presentationTimeUs, sample.flags)
+            set(0, sample.bytes.size, monotonicPtsUs, sample.flags)
         }
         muxer!!.writeSampleData(sample.track, buffer, info)
     }
