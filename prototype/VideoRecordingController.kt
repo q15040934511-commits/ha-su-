@@ -102,14 +102,19 @@ class VideoRecordingController(
                     targetFps = fps
                 )
 
-                synchronized(lock) {
+                val rejected = synchronized(lock) {
                     if (state != State.PREPARING || disposed) {
-                        videoSession.close()
-                        videoRecorder.abort()
-                        return@execute
+                        true
+                    } else {
+                        recorder = videoRecorder
+                        cameraSession = videoSession
+                        false
                     }
-                    recorder = videoRecorder
-                    cameraSession = videoSession
+                }
+                if (rejected) {
+                    videoSession.close()
+                    videoRecorder.abort()
+                    return@execute
                 }
                 videoRecorder.start()
 
