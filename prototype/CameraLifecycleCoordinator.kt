@@ -1,6 +1,8 @@
 package com.xpanmode.app.prototype
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
@@ -57,8 +59,8 @@ class CameraLifecycleCoordinator(
     var state: State = State.CLOSED
         private set
 
-    private val manager = context.applicationContext.getSystemService(Context.CAMERA_SERVICE)
-        as CameraManager
+    private val contextOrApp = context.applicationContext
+    private val manager = contextOrApp.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val photoIoExecutor: ExecutorService = Executors.newSingleThreadExecutor { task ->
         Thread(task, "camera-photo-writer").apply { isDaemon = true }
     }
@@ -106,6 +108,20 @@ class CameraLifecycleCoordinator(
             val openGeneration = ++generation
             setState(State.OPENING)
 
+            if (contextOrApp.checkSelfPermission(Manifest.permission.CAMERA) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                cameraId = null
+                setState(State.CLOSED)
+                dispatchError(
+                    listener,
+                    "Camera permission has not been granted.",
+                    SecurityException("CAMERA permission is required.")
+                )
+                finishClosedState()
+                return@post
+            }
+
             try {
                 manager.openCamera(id, object : CameraDevice.StateCallback() {
                     override fun onOpened(device: CameraDevice) {
@@ -119,6 +135,11 @@ class CameraLifecycleCoordinator(
                             return
                         }
                         try {
+                            if (contextOrApp.checkSelfPermission(Manifest.permission.CAMERA) !=
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                throw SecurityException("CAMERA permission was revoked while opening the device.")
+                            }
                             characteristics = manager.getCameraCharacteristics(id)
                             callbackExecutor.execute {
                                 this@CameraLifecycleCoordinator.listener?.onCameraOpened(id)
