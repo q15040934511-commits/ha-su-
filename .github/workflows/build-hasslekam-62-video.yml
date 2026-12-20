@@ -147,8 +147,8 @@ jobs:
           negative_pos=s.find(negative_call, take_start, take_end)
           if negative_pos < 0:
               raise SystemExit("Could not locate original negative ColorFilter application")
-          line_end=s.find("\\n", negative_pos)
-          capture_hook="\\n    invoke-static {p0}, Lcom/xpanmode/app/patch/VideoPatchApplication;->captureInstantFrame(Landroid/app/Activity;)V"
+          line_end=s.find("\n", negative_pos)
+          capture_hook="\n    invoke-static {p0}, Lcom/xpanmode/app/patch/VideoPatchApplication;->captureInstantFrame(Landroid/app/Activity;)V"
           s=s[:line_end]+capture_hook+s[line_end:]
           shot_start=s.find(".method private static final onShot$lambda$111(")
           if shot_start < 0:
@@ -161,8 +161,8 @@ jobs:
           result_pos=s.find("move-result-object v0", proc_pos, shot_end)
           if result_pos < 0:
               raise SystemExit("Could not locate PhotoProcessor saved result")
-          result_end=s.find("\\n", result_pos)
-          replace_hook="\\n    invoke-static {v7, v0}, Lcom/xpanmode/app/patch/VideoPatchApplication;->replaceInstantPhoto(Landroid/app/Activity;Ljava/lang/Object;)V"
+          result_end=s.find("\n", result_pos)
+          replace_hook="\n    invoke-static {v7, v0}, Lcom/xpanmode/app/patch/VideoPatchApplication;->replaceInstantPhoto(Landroid/app/Activity;Ljava/lang/Object;)V"
           s=s[:result_end]+replace_hook+s[result_end:]
           p.write_text(s)
           print("Connected the original negative-filter frame and replaced the same saved-photo URI after PhotoProcessor returns.")
