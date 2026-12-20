@@ -70,6 +70,13 @@
 
 **修复：** SurfaceTexture 销毁回调返回 false，明确由 Activity 继续持有并负责释放；Activity 暂存 Texture，等 Camera2 Session 完全关闭后再统一释放 Surface 和 SurfaceTexture。
 
+### 11. AAC 与 Camera2 的媒体时间戳不能各自独立归零
+
+旧版音频按 PCM 帧计时、视频轨道单独把首个编码 PTS 归零。两条轨道即使都从 0 开始，也不能反映麦克风实际启动和相机第一帧之间的真实偏移。
+
+**修复：** AudioRecord 首批 PCM 通过 AudioTimestamp 取得锚点；Camera2 通过 onCaptureStarted 取得首帧锚点。两者按相机时间戳源选择共同的 BOOTTIME / MONOTONIC 时钟域，再计算音频与视频在 MP4 中各自的起始偏移。Android 13+ 显式配置 SENSOR 或 MONOTONIC output timestamp base；Android 10–12 对 REALTIME 相机回调使用 BOOTTIME 到 MONOTONIC 的偏移换算。
+
+**边界：** 共同时间基准和 PTS 算法已有源码及 JVM 测试，但真实麦克风/相机固定延迟、编码器 priming 和长时间漂移仍需要目标设备实测。
 ## 当前 Android 工程结构
 
 - app/ 是 Android Application 模块，包含应用 Manifest、CAMERA/RECORD_AUDIO 权限声明、原生 MainActivity 与预览/拍照/录像按钮。
