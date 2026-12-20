@@ -2,7 +2,6 @@ package com.xpanmode.app
 
 import android.Manifest
 import android.app.Activity
-import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.SurfaceTexture
@@ -12,11 +11,9 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
-import android.provider.MediaStore
 import android.view.Gravity
 import android.view.Surface
 import android.view.TextureView
-import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
@@ -57,7 +54,6 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
     private var pendingRecordAfterPermission = false
     private var surfaceDestroyed = false
     private var activityDestroying = false
-    private var recording = false
 
     private val uiExecutor = Executor { command -> runOnUiThread(command) }
 
@@ -103,8 +99,12 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         override fun onRecordingStateChanged(
             state: com.xpanmode.app.prototype.VideoRecordingController.State
         ) {
-            recording = state == com.xpanmode.app.prototype.VideoRecordingController.State.RECORDING
-            recordButton.text = if (recording) "停止录像" else "开始录像"
+            recordButton.text =
+                if (state == com.xpanmode.app.prototype.VideoRecordingController.State.RECORDING) {
+                    "停止录像"
+                } else {
+                    "开始录像"
+                }
         }
 
         override fun onRecordingSaved(file: File) {
@@ -126,7 +126,6 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         }
 
         override fun onClosed() {
-            recording = false
             recordButton.text = "开始录像"
 
             val switchTo = pendingSwitchCameraId
@@ -280,8 +279,9 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         if (coordinator == null) {
             releasePreviewSurface()
         }
-        // This Activity releases the SurfaceTexture after Camera2 closes.
-        return false
+        // Returning true keeps SurfaceTexture ownership with this Activity.
+        // It is released by releasePreviewSurface() after Camera2 closes.
+        return true
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
