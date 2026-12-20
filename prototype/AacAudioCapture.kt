@@ -316,7 +316,7 @@ internal class AacAudioCapture(
         ) {
             SystemClock.elapsedRealtimeNanos()
         } else {
-            SystemClock.uptimeMillis() * 1_000_000L
+            System.nanoTime()
         }
         return nowNs - framesRead * 1_000_000_000L / sampleRate
     }
