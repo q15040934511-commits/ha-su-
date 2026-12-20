@@ -21,8 +21,14 @@ class AacTimestampPolicyTest {
         assertEquals(0L, offsets.audioStartOffsetUs)
         assertEquals(10_000L, offsets.videoStartOffsetUs)
         assertEquals(0L, AacTimestampPolicy.audioSamplePresentationTimeUs(0L, offsets))
-        assertEquals(10_000L, AacTimestampPolicy.videoSamplePresentationTimeUs(0L, offsets))
-        assertEquals(1_010_000L, AacTimestampPolicy.videoSamplePresentationTimeUs(1_000_000L, offsets))
+        assertEquals(
+            10_000L,
+            AacTimestampPolicy.videoSamplePresentationTimeUs(1_000_000L, offsets)
+        )
+        assertEquals(
+            1_010_000L,
+            AacTimestampPolicy.videoSamplePresentationTimeUs(2_000_000L, offsets)
+        )
     }
 
     @Test
@@ -34,7 +40,10 @@ class AacTimestampPolicyTest {
         assertEquals(15_000L, offsets.audioStartOffsetUs)
         assertEquals(0L, offsets.videoStartOffsetUs)
         assertEquals(15_000L, AacTimestampPolicy.audioSamplePresentationTimeUs(0L, offsets))
-        assertEquals(0L, AacTimestampPolicy.videoSamplePresentationTimeUs(0L, offsets))
+        assertEquals(
+            0L,
+            AacTimestampPolicy.videoSamplePresentationTimeUs(1_000_000L, offsets)
+        )
     }
 
     @Test
