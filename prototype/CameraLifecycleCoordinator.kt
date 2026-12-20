@@ -80,6 +80,7 @@ class CameraLifecycleCoordinator(
     private var cameraCloseStarted = false
     private var photoTransitionPending = false
     private var hostResumePending = false
+    private var hostResumeOpenQueued = false
     private var disposed = false
     private var generation = 0
 
@@ -94,6 +95,10 @@ class CameraLifecycleCoordinator(
         listener: Listener
     ) {
         cameraHandler.post {
+            if (hostResumeOpenQueued) {
+                hostResumeOpenQueued = false
+                if (!hostResumePending) return@post
+            }
             if (disposed) {
                 dispatchError(listener, "CameraLifecycleCoordinator has already been disposed.")
                 return@post
@@ -111,6 +116,7 @@ class CameraLifecycleCoordinator(
             cameraCloseStarted = false
             photoTransitionPending = false
             hostResumePending = false
+            hostResumeOpenQueued = false
             val openGeneration = ++generation
             setState(State.OPENING)
 
@@ -246,10 +252,10 @@ class CameraLifecycleCoordinator(
     }
 
     private fun reopenAfterHostResumeIfReady() {
-        if (!hostResumePending || disposed || state != State.CLOSED) return
+        if (!hostResumePending || hostResumeOpenQueued || disposed || state != State.CLOSED) return
         val id = lastCameraId ?: return
         val target = listener ?: return
-        hostResumePending = false
+        hostResumeOpenQueued = true
         open(id, photoFormat, target)
     }
 
@@ -652,6 +658,7 @@ class CameraLifecycleCoordinator(
         cameraCloseStarted = false
         photoTransitionPending = false
         setState(State.CLOSED)
+        if (!hostResumePending) hostResumeOpenQueued = false
         if (!closeCallbackSent) {
             closeCallbackSent = true
             val target = listener
