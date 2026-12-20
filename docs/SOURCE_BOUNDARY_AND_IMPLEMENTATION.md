@@ -85,15 +85,24 @@
 
 ## 6. 交付状态
 
-目前交付的是独立 Kotlin 代码原型与集成说明，不是已经合并进原相机的完整改造版。
+目前交付的是独立 Kotlin 代码原型、集成说明和独立编译检查配置，不是已经合并进原相机的完整改造版。
 
-在没有 Android SDK / 完整工程构建环境和目标设备前，不能声称已通过：
-- Gradle 编译；
-- Android Lint；
-- Camera2 Session 组合验证；
+独立原型已通过 GitHub Actions 的 Android Library Kotlin 编译任务：
+- 工作流：`Kotlin Prototype Compile Check`
+- 任务：`:prototype-compile:compileDebugKotlin`
+- Run：`50607925369`
+- 编译提交：`ea2b2540866c88ec594a1419ec34eba01ef6cb0`
+- 日志结果：`BUILD SUCCESSFUL in 31s`
+
+该任务只编译 `prototype/` 下的 Kotlin 源码，没有执行 APK / AAB 打包。
+
+仍未完成：
+- Android Lint、单元测试和静态分析；
+- 将模块集成进与用户 6.2 APK 对应且有合法修改权的完整工程；
+- Camera2 Session 组合的目标设备验证；
 - iQOO Z9 真实 60 FPS 取景；
 - 1080p60 长时间录像；
-- MP4 播放和媒体库回读；
+- MP4 真机播放和媒体库回读；
 - RAW / DNG 原片完整性验证。
 
 ## 7. 下一步优先级
