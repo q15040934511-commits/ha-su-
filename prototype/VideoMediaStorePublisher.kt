@@ -58,7 +58,10 @@ object VideoMediaStorePublisher {
             val publishedValues = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
             }
-            resolver.update(uri, publishedValues, null, null)
+            val updated = resolver.update(uri, publishedValues, null, null)
+            if (updated <= 0) {
+                throw IOException("MediaStore could not finalize the video entry.")
+            }
             return uri
         } catch (t: Throwable) {
             try { resolver.delete(uri, null, null) } catch (_: Exception) {}
