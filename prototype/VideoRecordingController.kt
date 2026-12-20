@@ -13,15 +13,13 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 /**
- * Coordinates the first end-to-end silent-video path:
+ * Coordinates the end-to-end H.264 + AAC recording path:
  *
- * VideoRecorder.prepare() -> CameraVideoSession.start()
- * CameraVideoSession.stopRepeating() -> VideoRecorder.stop() -> MP4 file
+ * VideoRecorder.prepare() -> start muxer drain -> start AAC input ->
+ * CameraVideoSession.start() -> stop Camera2 -> AAC/video EOS -> MP4 file.
  *
- * The caller must close the ordinary photo CameraCaptureSession before
- * starting this controller, then recreate the photo session after onSaved.
- * Audio, MediaStore publication, pause/resume and in-recording still capture
- * are intentionally left for later stages.
+ * The caller closes the photo CameraCaptureSession before starting this
+ * controller and recreates the photo session after onSaved().
  */
 class VideoRecordingController(
     private val context: Context,
@@ -122,7 +120,7 @@ class VideoRecordingController(
                     callbackExecutor = callbackExecutor,
                     physicalCameraId = physicalCameraId,
                     targetFps = fps,
-                    onRepeatingStarted = {
+                    onBeforeRepeating = {
                         videoRecorder.startAudioCapture()
                     }
                 )
