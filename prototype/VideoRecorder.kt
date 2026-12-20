@@ -34,6 +34,7 @@ class VideoRecorder(
     private var inputSurface: Surface? = null
     private var worker: Thread? = null
     private var muxerStarted = false
+    private var ownsOutputFile = false
     private var videoTrack = -1
     private val stopRequested = AtomicBoolean(false)
     @Volatile private var workerError: Throwable? = null
@@ -49,7 +50,6 @@ class VideoRecorder(
         }
         require(bitRate > 0) { "bitRate must be positive" }
         require(iFrameIntervalSeconds > 0) { "I-frame interval must be positive" }
-        require(!outputFile.exists()) { "Output file already exists; use a fresh temporary filename." }
         val parent = outputFile.parentFile
         if (parent != null && !parent.exists() && !parent.mkdirs()) {
             throw IOException("Unable to create output directory: ${parent.absolutePath}")
@@ -79,6 +79,10 @@ class VideoRecorder(
         var createdSurface: Surface? = null
         var createdMuxer: MediaMuxer? = null
         try {
+            if (!outputFile.createNewFile()) {
+                throw IOException("Output file already exists; choose a fresh temporary filename.")
+            }
+            ownsOutputFile = true
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             createdSurface = encoder.createInputSurface()
             createdMuxer = MediaMuxer(
@@ -95,6 +99,7 @@ class VideoRecorder(
             try { createdSurface?.release() } catch (_: Exception) {}
             try { createdMuxer?.release() } catch (_: Exception) {}
             try { encoder.release() } catch (_: Exception) {}
+            deleteOwnedOutputFile()
             throw t
         }
     }
@@ -121,15 +126,15 @@ class VideoRecorder(
         val failure = workerError
         val finished = recordingFinished
         if (failure != null) {
-            outputFile.delete()
+            deleteOwnedOutputFile()
             throw IOException("Video encoding failed", failure)
         }
         if (!finished) {
-            outputFile.delete()
+            deleteOwnedOutputFile()
             throw IOException("Encoder did not finish the MP4 stream")
         }
         if (!outputFile.exists() || outputFile.length() <= 0L) {
-            outputFile.delete()
+            deleteOwnedOutputFile()
             throw IOException("MP4 output was not created or is empty.")
         }
         // Keep the encoder Surface and codec alive until the Camera2 session
@@ -218,7 +223,9 @@ class VideoRecorder(
         check(worker?.isAlive != true) {
             "Encoder worker is still active; refusing to release resources concurrently"
         }
+        val keepCompletedOutput = recordingFinished && workerError == null
         releaseResources()
+        if (!keepCompletedOutput) deleteOwnedOutputFile()
     }
 
     @Synchronized
@@ -234,6 +241,12 @@ class VideoRecorder(
         try { muxer?.release() } catch (_: Exception) {}
         muxer = null
         worker = null
+    }
+
+    private fun deleteOwnedOutputFile() {
+        if (!ownsOutputFile) return
+        try { outputFile.delete() } catch (_: Exception) {}
+        ownsOutputFile = false
     }
 
     fun inputSurface(): Surface =
