@@ -45,6 +45,7 @@ class VideoRecordingController(
     interface Listener {
         fun onStateChanged(state: State)
         fun onStats(stats: CameraPreviewFpsMonitor.Stats)
+        fun onFrameFailure(reason: Int) {}
         fun onSaved(file: File)
         fun onError(message: String, cause: Throwable? = null)
     }
@@ -137,6 +138,13 @@ class VideoRecordingController(
                         callbackExecutor.execute { target.onStats(stats) }
                     }
 
+                    override fun onFrameFailure(reason: Int) {
+                        val target = synchronized(lock) {
+                            if (state == State.RECORDING) listener else null
+                        } ?: return
+                        callbackExecutor.execute { target.onFrameFailure(reason) }
+                    }
+
                     override fun onError(message: String, cause: Throwable?) {
                         fail(message, cause)
                     }
@@ -175,7 +183,7 @@ class VideoRecordingController(
                             cleanupStarted = false
                         }
                         notifyState(State.IDLE)
-                        val target = listener
+                        val target = synchronized(lock) { listener }
                         if (target != null) {
                             callbackExecutor.execute { target.onSaved(saved) }
                         }
