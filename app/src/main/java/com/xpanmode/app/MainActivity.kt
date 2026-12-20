@@ -341,7 +341,16 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         }
         val current = selectedCameraId ?: cameraIds.first()
         val nextIndex = (cameraIds.indexOf(current) + 1).mod(cameraIds.size)
-        pendingSwitchCameraId = cameraIds[nextIndex]
+        val nextCameraId = cameraIds[nextIndex]
+        try {
+            val manager = getSystemService(CameraManager::class.java)
+            val nextCharacteristics = manager.getCameraCharacteristics(nextCameraId)
+            CameraPhotoQualityPolicy.select(nextCharacteristics, selectedFormat)
+        } catch (t: Throwable) {
+            statusText.text = "目标镜头不支持当前照片格式，请先切换为 JPEG：${t.message}"
+            return
+        }
+        pendingSwitchCameraId = nextCameraId
         coordinator?.close()
     }
 
