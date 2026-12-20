@@ -23,6 +23,13 @@ class VideoControlPolicyTest {
     }
 
     @Test
+    fun boundedThirtyRangeIsAcceptedButHigherVariableRangeIsNot() {
+        assertTrue(VideoControlPolicy.hasRangeCappedAt(listOf(15 to 30), 30))
+        assertFalse(VideoControlPolicy.hasRangeCappedAt(listOf(30 to 60), 30))
+        assertTrue(VideoControlPolicy.hasExactFpsRange(listOf(60 to 60), 60))
+    }
+
+    @Test
     fun everySimultaneousOutputMustHaveKnownCompatibleDuration() {
         assertTrue(VideoControlPolicy.frameDurationSupports(60, 16_666_667L, 16_000_000L))
         assertFalse(VideoControlPolicy.frameDurationSupports(60, 16_666_667L, 16_666_668L))

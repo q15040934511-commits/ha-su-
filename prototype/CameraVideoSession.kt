@@ -226,9 +226,13 @@ class CameraVideoSession(
                     ?.contains(range) == true
             }
             require(advertised) { "Requested FPS range " + range + " is not advertised." }
-            if (!highSpeed) {
-                require(range.lower == range.upper) {
-                    "Regular video recording requires a fixed FPS range; received " + range + "."
+            if (!highSpeed && targetFps >= 60) {
+                require(range.lower == targetFps && range.upper == targetFps) {
+                    "60fps video requires an exact fixed 60-60 FPS range; received " + range + "."
+                }
+            } else if (!highSpeed) {
+                require(range.lower <= targetFps && range.upper == targetFps) {
+                    "30fps video requires an FPS range capped at 30; received " + range + "."
                 }
             }
             builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)

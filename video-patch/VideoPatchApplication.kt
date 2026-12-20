@@ -629,8 +629,22 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             ?.toList().orEmpty()
         val exactRange = normalRanges.firstOrNull {
             it.lower == preset.fps && it.upper == preset.fps
+        }
+        val selectedRange = when {
+            exactRange != null -> exactRange
+            preset.fps >= 60 -> null
+            else -> normalRanges
+                .filter { it.lower <= preset.fps && it.upper == preset.fps }
+                .maxByOrNull { it.lower }
         } ?: return null
-        if (!VideoControlPolicy.hasExactFpsRange(
+        if (preset.fps >= 60 &&
+            !VideoControlPolicy.hasExactFpsRange(
+                normalRanges.map { it.lower to it.upper },
+                preset.fps
+            )
+        ) return null
+        if (preset.fps < 60 &&
+            !VideoControlPolicy.hasRangeCappedAt(
                 normalRanges.map { it.lower to it.upper },
                 preset.fps
             )
@@ -656,7 +670,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             targetFps = preset.fps,
             maxWidth = minOf(1920, preset.width),
             maxHeight = minOf(1440, preset.height),
-            requireExactRange = true,
+            requireExactRange = preset.fps >= 60,
             requireKnownDuration = true
         )
         val previewSize = previewSelection.size ?: run {
@@ -684,7 +698,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             size = size,
             previewSize = previewSize,
             fps = preset.fps,
-            range = exactRange,
+            range = selectedRange,
             bitRate = preset.desiredBitRate.coerceIn(encoder.minBitRate, encoder.maxBitRate),
             highSpeed = false
         )

@@ -20,6 +20,12 @@ object VideoControlPolicy {
         return ranges.any { (lower, upper) -> lower == targetFps && upper == targetFps }
     }
 
+    /** A bounded variable range may target 30fps, but must not extend above it. */
+    fun hasRangeCappedAt(ranges: Iterable<Pair<Int, Int>>, targetFps: Int): Boolean {
+        if (targetFps <= 0) return false
+        return ranges.any { (lower, upper) -> lower <= targetFps && upper == targetFps }
+    }
+
     /** Every simultaneous camera output must advertise a compatible duration. */
     fun frameDurationSupports(targetFps: Int, vararg minFrameDurationsNs: Long): Boolean {
         if (targetFps <= 0 || minFrameDurationsNs.isEmpty()) return false

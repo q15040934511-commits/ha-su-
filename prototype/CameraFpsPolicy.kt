@@ -48,11 +48,8 @@ object CameraFpsPolicy {
         val selectedRange = when {
             exact != null -> exact
             requireExactRange -> null
-            else -> ranges.filter { it.lower <= targetFps && it.upper >= targetFps }
-                .maxWithOrNull(
-                    compareBy<Range<Int>> { it.lower }
-                        .thenBy { -it.upper }
-                )
+            else -> ranges.filter { it.lower <= targetFps && it.upper == targetFps }
+                .maxByOrNull { it.lower }
         } ?: return fallback(
             targetFps,
             "The camera does not advertise the exact fixed " + targetFps + "-" + targetFps + " AE range.",
@@ -99,7 +96,11 @@ object CameraFpsPolicy {
             1_000_000_000.0 / it.toDouble()
         }
         val reason = if (chosen.durationNs > 0L) {
-            "Exact fixed AE range and preview output duration are compatible with " + targetFps + " FPS."
+            if (exact != null) {
+                "Exact fixed AE range and preview output duration are compatible with " + targetFps + " FPS."
+            } else {
+                "An AE range capped at " + targetFps + " FPS and the preview output duration are compatible with the target."
+            }
         } else {
             "Preview duration is unknown; actual frame rate requires device measurement."
         }
