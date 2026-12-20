@@ -142,11 +142,17 @@ class VideoRecorder(
         val info = MediaCodec.BufferInfo()
         var eos = false
         var eosSignaled = false
+        var eosDeadlineNs = 0L
         try {
             while (!eos) {
                 if (stopRequested.get() && !eosSignaled) {
                     encoder.signalEndOfInputStream()
                     eosSignaled = true
+                    eosDeadlineNs = System.nanoTime() + EOS_TIMEOUT_NS
+                }
+
+                if (eosSignaled && System.nanoTime() > eosDeadlineNs) {
+                    throw IOException("Timed out waiting for encoder end-of-stream.")
                 }
 
                 val index = encoder.dequeueOutputBuffer(info, 10_000L)
@@ -232,4 +238,8 @@ class VideoRecorder(
 
     fun inputSurface(): Surface =
         inputSurface ?: error("Call prepare() before requesting the input Surface")
+
+    private companion object {
+        const val EOS_TIMEOUT_NS = 10_000_000_000L
+    }
 }
