@@ -48,7 +48,7 @@
 - `prototype/CameraFpsPolicy.kt`
 - `prototype/VideoRecorder.kt`
 
-代码经过两轮人工逻辑复核并修正了录像 EOS 只发送一次、编码失败时释放资源的处理。但它们尚未进入可构建的完整 Android 工程，也没有通过 Gradle 编译、Lint 或真机测试。当前不得称为“已经完成集成”或“可直接安装使用”。
+代码经过多轮人工逻辑复核，并修正了录像 EOS 只发送一次、编码失败时释放资源及 Camera2 Session 关闭后才释放编码器 Surface 等问题。独立 Kotlin 原型已通过 GitHub Actions 的 `:prototype-compile:compileDebugKotlin` 编译任务（run `50607925369`，提交 `ea2b2540866c88ec594a1419ec34eba01ef6cb0`，日志 `BUILD SUCCESSFUL in 31s`）。该任务没有打包 APK。代码仍未集成进与用户 6.2 APK 对应的完整工程，也尚未通过 Android Lint 或真机测试，不能称为完整应用改造或可安装成品。
 
 ## 五、上游许可证边界
 
