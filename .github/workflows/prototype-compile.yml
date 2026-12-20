@@ -4,9 +4,21 @@ on:
   push:
     branches:
       - main
+    paths:
+      - "prototype/**"
+      - "prototype-compile/**"
+      - "*.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/prototype-compile.yml"
   pull_request:
     branches:
       - main
+    paths:
+      - "prototype/**"
+      - "prototype-compile/**"
+      - "*.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/prototype-compile.yml"
   workflow_dispatch:
 
 permissions:
