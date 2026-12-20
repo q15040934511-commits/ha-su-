@@ -175,17 +175,44 @@ class VideoRecordingController(
                 try {
                     val saved = activeRecorder.stop()
                     session.close {
-                        synchronized(lock) {
-                            recorder = null
-                            cameraSession = null
-                            outputFile = null
-                            state = State.IDLE
-                            cleanupStarted = false
-                        }
-                        notifyState(State.IDLE)
-                        val target = synchronized(lock) { listener }
-                        if (target != null) {
-                            callbackExecutor.execute { target.onSaved(saved) }
+                        worker.execute {
+                            try {
+                                // The Camera2 session no longer references
+                                // the encoder Surface. It is now safe to release.
+                                activeRecorder.releaseAfterSessionClosed()
+                                val target = synchronized(lock) {
+                                    recorder = null
+                                    cameraSession = null
+                                    outputFile = null
+                                    state = State.IDLE
+                                    cleanupStarted = false
+                                    listener
+                                }
+                                notifyState(State.IDLE)
+                                if (target != null) {
+                                    callbackExecutor.execute { target.onSaved(saved) }
+                                }
+                            } catch (t: Throwable) {
+                                try { activeRecorder.abort() } catch (_: Exception) {}
+                                saved.delete()
+                                val target = synchronized(lock) {
+                                    recorder = null
+                                    cameraSession = null
+                                    outputFile = null
+                                    state = State.IDLE
+                                    cleanupStarted = false
+                                    listener
+                                }
+                                notifyState(State.IDLE)
+                                if (target != null) {
+                                    callbackExecutor.execute {
+                                        target.onError(
+                                            "Unable to release the encoder after closing the Camera2 session.",
+                                            t
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 } catch (t: Throwable) {
