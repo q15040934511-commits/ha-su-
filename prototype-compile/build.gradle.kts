@@ -16,13 +16,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     sourceSets.named("main") {
         // The Android Kotlin plugin compiles Kotlin files from this source dir.
         // No app module exists and no APK is assembled by the CI task.
         java.srcDir("../prototype")
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
