@@ -23,9 +23,9 @@ import java.util.concurrent.Executor
  * It intentionally does not own or release either Surface, CameraDevice,
  * MediaCodec, or MediaMuxer. The caller owns their lifetimes.
  *
- * First integration target is video-only 1080p30/60. JPEG/RAW ImageReader
- * outputs are intentionally excluded from this session. The app should stop
- * this session and restore its photo session after the recording is finalized.
+ * This session supplies timestamped Camera2 frames to the H.264 encoder and
+ * exposes the first frame timestamp for AAC clock alignment. JPEG/RAW outputs
+ * are excluded; the photo session is restored after recording is finalized.
  */
 class CameraVideoSession(
     private val cameraDevice: CameraDevice,
@@ -150,7 +150,17 @@ class CameraVideoSession(
     private fun outputConfiguration(surface: Surface): OutputConfiguration {
         return OutputConfiguration(surface).also { output ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                output.setTimestampBase(OutputConfiguration.TIMESTAMP_BASE_SENSOR)
+                val source = characteristics.get(
+                    CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE
+                ) ?: CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN
+                val timestampBase = if (
+                    source == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+                ) {
+                    OutputConfiguration.TIMESTAMP_BASE_SENSOR
+                } else {
+                    OutputConfiguration.TIMESTAMP_BASE_MONOTONIC
+                }
+                output.setTimestampBase(timestampBase)
             }
             physicalCameraId?.let { id ->
                 output.setPhysicalCameraId(id)
