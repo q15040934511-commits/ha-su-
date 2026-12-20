@@ -164,9 +164,7 @@ class VideoRecordingController(
                     }
                     return@execute
                 }
-                videoRecorder.start()
-
-                videoSession.start(object : CameraVideoSession.Listener {
+                val sessionListener = object : CameraVideoSession.Listener {
                     override fun onStarted() {
                         val changed = synchronized(lock) {
                             if (state != State.PREPARING) false
@@ -195,7 +193,25 @@ class VideoRecordingController(
                     override fun onError(message: String, cause: Throwable?) {
                         fail(message, cause)
                     }
-                })
+                }
+
+                // Starting the muxer worker and queueing Camera2 startup happen
+                // under the same lock used by fail()/cancel(). Therefore a
+                // cancellation cannot slip between the state check and the
+                // actual start request. CameraVideoSession has its own Handler-
+                // serialized gate as a second line of defence.
+                val startAccepted = synchronized(lock) {
+                    if (state != State.PREPARING || disposed ||
+                        recorder !== videoRecorder || cameraSession !== videoSession
+                    ) {
+                        false
+                    } else {
+                        videoRecorder.start()
+                        videoSession.start(sessionListener)
+                        true
+                    }
+                }
+                if (!startAccepted) return@execute
             } catch (t: Throwable) {
                 fail("Unable to start video recording.", t)
             }
@@ -271,6 +287,23 @@ class VideoRecordingController(
     }
 
     /**
+     * Retries cleanup only when a previous abort failed and the controller
+     * still owns the encoder resources. It never discards that ownership.
+     */
+    fun retryCleanup(): Boolean {
+        val canRetry = synchronized(lock) {
+            state == State.ERROR && !cleanupStarted && !disposed && recorder != null
+        }
+        if (!canRetry) return false
+        fail(
+            "Retrying cleanup after a previous encoder-resource release failure.",
+            IllegalStateException("Explicit cleanup retry."),
+            allowStopping = true
+        )
+        return true
+    }
+
+    /**
      * Cancels an in-progress recording and discards its temporary output.
      *
      * This is intended for camera disconnects, host shutdown, or a failed
@@ -330,20 +363,48 @@ class VideoRecordingController(
 
         val finishCleanup = {
             worker.execute {
-                try { activeRecorder?.abort() } catch (_: Exception) {}
+                var cleanupFailure: Throwable? = null
+                try {
+                    activeRecorder?.abort()
+                } catch (t: Throwable) {
+                    cleanupFailure = t
+                }
 
                 val target = synchronized(lock) {
                     val currentListener = listener
-                    recorder = null
+                    // The close callback has fired before this cleanup task,
+                    // so Camera2 no longer references the encoder Surface.
                     cameraSession = null
-                    outputFile = null
-                    state = State.IDLE
+                    if (cleanupFailure == null) {
+                        recorder = null
+                        outputFile = null
+                        state = State.IDLE
+                    } else {
+                        // Do not pretend cleanup succeeded and do not lose the
+                        // only reference to codecs that may still be active.
+                        state = State.ERROR
+                    }
                     cleanupStarted = false
                     currentListener
                 }
-                notifyState(State.IDLE)
-                if (target != null) {
-                    callbackExecutor.execute { target.onError(message, cause) }
+
+                if (cleanupFailure == null) {
+                    notifyState(State.IDLE)
+                    if (target != null) {
+                        callbackExecutor.execute { target.onError(message, cause) }
+                    }
+                } else if (target != null) {
+                    val combined = java.io.IOException(
+                        "Encoder cleanup did not finish. Resource ownership was retained for retry.",
+                        cleanupFailure
+                    )
+                    if (cause != null) combined.addSuppressed(cause)
+                    callbackExecutor.execute {
+                        target.onError(
+                            "$message Cleanup is incomplete; recorder resources remain owned.",
+                            combined
+                        )
+                    }
                 }
             }
         }

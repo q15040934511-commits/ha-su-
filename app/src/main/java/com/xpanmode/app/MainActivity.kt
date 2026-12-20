@@ -414,6 +414,13 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             pendingRecordAfterPermission = true
             return
         }
+        val cameraId = selectedCameraId ?: return
+        val orientationHint = try {
+            computeVideoOrientationHint(cameraId, currentDisplayRotationDegrees())
+        } catch (t: Throwable) {
+            statusText.text = "无法计算录像方向：${t.message}"
+            return
+        }
         val file = createOutputFile(Environment.DIRECTORY_MOVIES, "VID", "mp4")
         active.startRecording(
             file = file,
@@ -421,7 +428,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             height = VIDEO_HEIGHT,
             fps = VIDEO_FPS,
             bitRate = VIDEO_BIT_RATE,
-            orientationHint = currentDisplayRotationDegrees()
+            orientationHint = orientationHint
         )
     }
 
@@ -435,6 +442,25 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
 
     private fun currentDeviceOrientationDegrees(): Int {
         return currentDisplayRotationDegrees()
+    }
+
+    private fun computeVideoOrientationHint(
+        cameraId: String,
+        deviceOrientationDegrees: Int
+    ): Int {
+        val manager = getSystemService(CameraManager::class.java)
+        val characteristics = manager.getCameraCharacteristics(cameraId)
+        val sensorOrientation = characteristics.get(
+            CameraCharacteristics.SENSOR_ORIENTATION
+        ) ?: 0
+        val frontFacing = characteristics.get(
+            CameraCharacteristics.LENS_FACING
+        ) == CameraCharacteristics.LENS_FACING_FRONT
+        return CameraPhotoQualityPolicy.computeCaptureOrientation(
+            sensorOrientation,
+            deviceOrientationDegrees,
+            frontFacing
+        )
     }
 
     private fun currentDisplayRotationDegrees(): Int {

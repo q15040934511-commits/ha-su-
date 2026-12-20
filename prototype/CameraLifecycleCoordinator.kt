@@ -82,6 +82,7 @@ class CameraLifecycleCoordinator(
     private var hostResumePending = false
     private var hostResumeOpenQueued = false
     private var disposed = false
+    private var cleanupRetryIssued = false
     private var generation = 0
 
     /**
@@ -401,6 +402,7 @@ class CameraLifecycleCoordinator(
                     physicalCameraId = physicalCameraId
                 )
                 recordingController = controller
+                cleanupRetryIssued = false
                 val accepted = controller.start(file, object : VideoRecordingController.Listener {
                     override fun onStateChanged(state: VideoRecordingController.State) {
                         when (state) {
@@ -598,6 +600,23 @@ class CameraLifecycleCoordinator(
     ) {
         cameraHandler.post {
             val controller = recordingController
+            if (controller?.state == VideoRecordingController.State.ERROR) {
+                // Retry once automatically. If the platform encoder is still
+                // stuck, keep the controller and its resource references alive
+                // instead of silently dropping them or claiming IDLE.
+                if (!cleanupRetryIssued) {
+                    cleanupRetryIssued = true
+                    if (controller.retryCleanup()) return@post
+                }
+                setState(State.ERROR)
+                if (error != null) dispatchError(listener, error.first, error.second)
+                else dispatchError(
+                    listener,
+                    "Video encoder cleanup is incomplete; resources are still retained."
+                )
+                return@post
+            }
+
             recordingController = null
             try {
                 controller?.dispose()
