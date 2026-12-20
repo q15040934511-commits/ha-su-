@@ -68,7 +68,7 @@
 
 旧版回调返回值与“相机关闭后由 Activity 释放 Texture”策略不一致，可能出现框架提前释放或重复释放。
 
-**修复：** SurfaceTexture 销毁回调返回 true，由 Activity 暂时持有 Texture；等 Camera2 Session 完全关闭后统一释放 Surface 和 SurfaceTexture。
+**修复：** SurfaceTexture 销毁回调返回 false，明确由 Activity 继续持有并负责释放；Activity 暂存 Texture，等 Camera2 Session 完全关闭后再统一释放 Surface 和 SurfaceTexture。
 
 ## 当前 Android 工程结构
 
