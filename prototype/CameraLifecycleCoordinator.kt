@@ -68,6 +68,7 @@ class CameraLifecycleCoordinator(
 
     private var listener: Listener? = null
     private var cameraId: String? = null
+    private var lastCameraId: String? = null
     private var characteristics: CameraCharacteristics? = null
     private var cameraDevice: CameraDevice? = null
     private var photoFormat = CameraPhotoQualityPolicy.Format.JPEG
@@ -102,6 +103,7 @@ class CameraLifecycleCoordinator(
             }
             this.listener = listener
             cameraId = id
+            lastCameraId = id
             photoFormat = format
             closeRequested = false
             closeCallbackSent = false
@@ -218,6 +220,24 @@ class CameraLifecycleCoordinator(
                 dispatchError(listener, "Unable to open camera $id.", t)
                 finishClosedState()
             }
+        }
+    }
+
+    /** Call from the host Activity/Fragment when its camera UI stops. */
+    fun onHostStopped() {
+        close()
+    }
+
+    /**
+     * Call when the host camera UI becomes active again. Reopens the last
+     * selected camera and photo format after the previous close has completed.
+     */
+    fun onHostResumed() {
+        cameraHandler.post {
+            if (disposed || state != State.CLOSED) return@post
+            val id = lastCameraId ?: return@post
+            val target = listener ?: return@post
+            open(id, photoFormat, target)
         }
     }
 
