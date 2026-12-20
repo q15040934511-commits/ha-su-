@@ -166,19 +166,19 @@ class VideoRecordingController(
             worker.execute {
                 try {
                     val saved = activeRecorder.stop()
-                    session.close()
-
-                    synchronized(lock) {
-                        recorder = null
-                        cameraSession = null
-                        outputFile = null
-                        state = State.IDLE
-                        cleanupStarted = false
-                    }
-                    notifyState(State.IDLE)
-                    val target = listener
-                    if (target != null) {
-                        callbackExecutor.execute { target.onSaved(saved) }
+                    session.close {
+                        synchronized(lock) {
+                            recorder = null
+                            cameraSession = null
+                            outputFile = null
+                            state = State.IDLE
+                            cleanupStarted = false
+                        }
+                        notifyState(State.IDLE)
+                        val target = listener
+                        if (target != null) {
+                            callbackExecutor.execute { target.onSaved(saved) }
+                        }
                     }
                 } catch (t: Throwable) {
                     fail("Unable to finalize the MP4 recording.", t, allowStopping = true)
@@ -222,28 +222,36 @@ class VideoRecordingController(
         if (!shouldClean) return
 
         notifyState(State.ERROR)
-        worker.execute {
-            val (session, activeRecorder, file) = synchronized(lock) {
-                Triple(cameraSession, recorder, outputFile)
-            }
+        val (session, activeRecorder, file) = synchronized(lock) {
+            Triple(cameraSession, recorder, outputFile)
+        }
 
-            try { session?.close() } catch (_: Exception) {}
-            try { activeRecorder?.abort() } catch (_: Exception) {}
-            try { file?.delete() } catch (_: Exception) {}
+        val finishCleanup = {
+            worker.execute {
+                try { activeRecorder?.abort() } catch (_: Exception) {}
+                try { file?.delete() } catch (_: Exception) {}
 
-            val target = synchronized(lock) {
-                val currentListener = listener
-                recorder = null
-                cameraSession = null
-                outputFile = null
-                state = State.IDLE
-                cleanupStarted = false
-                currentListener
+                val target = synchronized(lock) {
+                    val currentListener = listener
+                    recorder = null
+                    cameraSession = null
+                    outputFile = null
+                    state = State.IDLE
+                    cleanupStarted = false
+                    currentListener
+                }
+                notifyState(State.IDLE)
+                if (target != null) {
+                    callbackExecutor.execute { target.onError(message, cause) }
+                }
             }
-            notifyState(State.IDLE)
-            if (target != null) {
-                callbackExecutor.execute { target.onError(message, cause) }
-            }
+        }
+
+        // Close the camera session before releasing its encoder Surface.
+        if (session != null) {
+            session.close { finishCleanup() }
+        } else {
+            finishCleanup()
         }
     }
 
