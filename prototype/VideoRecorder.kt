@@ -60,21 +60,29 @@ class VideoRecorder(
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iFrameIntervalSeconds)
         }
 
+        require(bitRate > 0) { "bitRate must be positive" }
+        require(orientationHint in listOf(0, 90, 180, 270)) {
+            "orientationHint must be 0, 90, 180, or 270"
+        }
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        var createdSurface: Surface? = null
+        var createdMuxer: MediaMuxer? = null
         try {
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            val surface = encoder.createInputSurface()
-            val mux = MediaMuxer(
+            createdSurface = encoder.createInputSurface()
+            createdMuxer = MediaMuxer(
                 outputFile.absolutePath,
                 MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
             )
-            mux.setOrientationHint(orientationHint)
+            createdMuxer.setOrientationHint(orientationHint)
             encoder.start()
             codec = encoder
-            inputSurface = surface
-            muxer = mux
-            return surface
+            inputSurface = createdSurface
+            muxer = createdMuxer
+            return createdSurface
         } catch (t: Throwable) {
+            try { createdSurface?.release() } catch (_: Exception) {}
+            try { createdMuxer?.release() } catch (_: Exception) {}
             try { encoder.release() } catch (_: Exception) {}
             throw t
         }
