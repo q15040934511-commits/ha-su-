@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/hasslekam-62-video-test
+      - feature/hk62-video-profiles-60fps
     paths:
       - ".github/workflows/inspect-hasslekam-62-ui.yml"
 
