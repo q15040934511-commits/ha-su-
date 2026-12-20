@@ -50,3 +50,18 @@
 - 构建：本轮未运行新的 APK 构建；最近用户测试的是旧版 build 50639009721。
 - 真机：瞬间捕捉成功；变焦/曝光/60fps/录像闪光灯待修复。
 - 后续详细执行顺序见 [SESSION_HANDOFF.md](SESSION_HANDOFF.md)。
+
+## 2026-12-20 最新进度覆盖
+
+- [x] 原版 CameraController 控制状态桥接进入 normal video request。
+- [x] 录像 Flash OFF / PHOTO AUTO pulse / TORCH 状态映射。
+- [x] 1080p60 exact [60,60]。
+- [x] 4K30 exact 30 优先，允许 upper=30 的 bounded range。
+- [x] 预览 SurfaceTexture 和编码器输出最短帧时长检查。
+- [x] MP4 实际写入 H.264 样本的 PTS/FPS 统计。
+- [x] 三次原版 APK build success。
+- [ ] 触屏 AF_TRIGGER_START 单次触发桥接。
+- [ ] 当前分支 Kotlin/JVM tests、Lint、app assemble 最终结果（run 50646250156 待读）。
+- [ ] 最新 APK build notes 更新后的 APK build 最终结果（run 50646250058 待读）。
+- [ ] 用户手机验证 zoom/EV/MF/ISO/shutter/WB/Torch/FPS/EIS/音画同步。
+- [ ] 主题 UI、毛玻璃、设置页主题选择、无框主题尚未修改运行代码，仍属 P1。

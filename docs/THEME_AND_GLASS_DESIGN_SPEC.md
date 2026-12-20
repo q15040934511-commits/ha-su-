@@ -202,3 +202,33 @@ Haze 是 Compose Multiplatform/Jetpack Compose 的 Blur/Glass 框架，采用显
 - 滑块拖动连续、开关有弹性且可中断。
 - 关闭主题/玻璃效果时相机功能仍工作，低版本/不支持场景有清楚 fallback。
 - 性能数据必须与设备/API、构建 commit、场景和温度一起记录。
+
+## 13. 最新外部参考版本校准（2026-12-20）
+
+本轮按 GitHub Releases/tag 重新核对版本，不用旧 README 的版本号推断当前版本。
+
+### BlurView 4.0.0
+- 仓库：https://github.com/Dimezis/BlurView
+- Release tag：version-4.0.0，发布于 2026-10-25，Apache-2.0。
+- 原生 Android View 层级动态模糊；BlurTarget 提供背景 source，BlurView 绘制采样结果。
+- 官方 README 明确 TextureView 仅 API31+ 支持模糊，SurfaceView-based 内容无法模糊。API31+ 使用系统 RenderEffect/RenderNode 路径；API29–30 使用 OpenGL；更旧路径使用 RenderScript。
+- 与当前 ViewGroup + TextureView 最接近，因此作为第一原型候选；尚未验证当前相机 TextureView 的具体合成输出能否完整采到，不得称为已集成/已兼容。
+
+### Haze 2.2.0
+- 仓库：https://github.com/chrisbanes/haze
+- Release 2.2.0，发布于 2026-12-02；Compose Multiplatform / Jetpack Compose。
+- Haze 2 提供 source-backed Blur 与 refraction-driven Glass 两个效果家族；Blur Materials 预设有 ultraThin、thin、regular、thick、ultraThick 五档。
+- README 相机指南要求预览像素处于同一个 Compose graphics layer 的 hazeSource；CameraX PreviewView 要 COMPATIBLE implementation；SurfaceView 无法 capture。
+- 当前旧相机是自定义 ViewGroup，因此 Haze 作为材质/架构参考，不直接作为旧面板运行时依赖。之前草稿出现 2.3.0 属于错误，本文件以实际 release 2.2.0 为准。
+
+### AndroidLiquidGlass / Backdrop 2.0.2
+- 仓库：https://github.com/Kyant0/AndroidLiquidGlass
+- Release 2.0.2，发布于 2026-12-02；Compose Multiplatform。
+- 提供 LiquidButton、LiquidToggle、LiquidSlider、LiquidBottomTabs 等组件样例及玻璃、折射与 Shader 能力。
+- 可参考交互组件与光线/材质层；但用户希望整体简朴、白色磨砂为主，强折射不作为默认方向。当前 UI 非 Compose，因此不直接接入。
+
+### “三种形态”核实结果
+- 用户自己的 Adaptive-Frosted-Glass 研究仓库没有唯一列出用户记忆里的三种面板形态名称。
+- Haze 五档 Blur Material、Backdrop 的效果机制、Telegram 的四类 capture output 都是不同概念，不能冒充用户要求的“三种面板形态”。
+- 当前仅把基础磨砂、自适应磨砂、精细边缘磨砂作为研究候选；它们不是用户已确认的名称。
+- 本轮没有集成 BlurView/Haze/Backdrop，也没有修改主题运行代码。

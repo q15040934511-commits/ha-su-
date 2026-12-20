@@ -72,3 +72,31 @@
 2. camera/encoder timestamp、flash Torch 与媒体轨道。
 3. View hierarchy、backdrop capture、theme geometry 和动画。
 每轮应记录具体 commit、被审文件、发现、修复、测试命令与 reviewer 身份。
+
+## 四、代码修复后的第二轮三视角复核（2026-12-20）
+
+说明：当前工具环境没有独立子代理派发入口；以下是三种独立工程视角的复核，不是三个真实子代理或外部人员签字。没有虚构子人已完成任务。
+
+### 复核 A：原版 Smali / 反射匹配
+- 核对原版 applyCommon(CaptureRequest.Builder)、applyZoom(CaptureRequest.Builder)、getFlashMode()I、updatePreview()V。
+- 反射名称/参数匹配原版 Smali；getFlashMode 为 public final int。
+- updatePreview hook 位于 previewBuilder/session 空值检查之前。
+- 原 APK DEX 编译与 Smali patch 在 CI 成功；实际手机运行时行为仍未知。
+
+### 复核 B：状态更新、Session 和 Torch
+- 原 UI setter 更新 CameraController 状态后调用 updatePreview；hook 转发当前 Controller 对象给 patch bridge。
+- bridge 检查 active controller identity，然后在 cameraHandler 更新正在录制的 repeating request。
+- OFF/AUTO pulse 映射 OFF；Torch 映射 TORCH；更新不重建 Session。
+- high-speed 路径不做完整 controls mirror；当前标准录制档位不选择 high-speed fallback。
+- 单次触屏 AF_TRIGGER_START 尚未迁移，是明确未完成项。
+
+### 复核 C：帧率/多输出与 MP4
+- 1080p60 exact [60,60]；拒绝 [30,60]。
+- 4K30 exact [30,30] 优先，否则允许 upper=30 的 bounded range，不允许 upper=60。
+- 预览 SurfaceTexture 和编码器 MediaCodec 输出最短帧时长均参与筛选。
+- Camera2 SENSOR_TIMESTAMP 与 MP4 muxer 成功写入的 sample PTS 分开统计。
+- 三次原版 APK build success；当前 feature branch compile/tests/lint workflow 的最终状态需要复核。
+
+### 结果与限制
+- 三条源码审查线结论一致：当前代码比问题版完整，但 Camera2 HAL 输出和操作体验须由真机验收。
+- 本轮未启动真实子代理；后续如有真实多代理工具或人类 reviewer，再附对应 reviewer 身份和报告。
