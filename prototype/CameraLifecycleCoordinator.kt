@@ -235,7 +235,7 @@ class CameraLifecycleCoordinator(
     }
 
     /** Captures the selected full-resolution JPEG or RAW/DNG profile. */
-    fun capturePhoto(file: File, photoOrientationDegrees: Int = 0) {
+    fun capturePhoto(file: File, deviceOrientationDegrees: Int = 0) {
         cameraHandler.post {
             if (state != State.PHOTO_READY) {
                 dispatchError(listener, "The camera is not ready for photo capture.")
@@ -247,10 +247,28 @@ class CameraLifecycleCoordinator(
                 dispatchError(listener, "The photo capture session is not available.")
                 return@post
             }
+            val cameraInfo = characteristics ?: run {
+                dispatchError(listener, "Camera characteristics are unavailable.")
+                return@post
+            }
+            val sensorOrientation = cameraInfo.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+            val frontFacing = cameraInfo.get(CameraCharacteristics.LENS_FACING) ==
+                CameraCharacteristics.LENS_FACING_FRONT
+            val captureOrientation = try {
+                CameraPhotoQualityPolicy.computeCaptureOrientation(
+                    sensorOrientation,
+                    deviceOrientationDegrees,
+                    frontFacing
+                )
+            } catch (t: IllegalArgumentException) {
+                dispatchError(listener, "Invalid device orientation.", t)
+                return@post
+            }
+
             pipeline.capture(
                 session = session,
                 file = file,
-                photoOrientationDegrees = photoOrientationDegrees,
+                photoOrientationDegrees = captureOrientation,
                 listener = object : CameraPhotoCapturePipeline.Listener {
                     override fun onSaved(
                         file: File,
