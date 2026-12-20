@@ -46,7 +46,7 @@
 
 ## 当前状态
 
-<badge>已通过 Kotlin 编译</badge>
+**已通过 Kotlin 编译**
 
 - 已完成：独立 Camera2 预览 / 录像 Session 原型、帧率监测、编码器规格检查、MP4 保存、设备诊断、相机会话生命周期修正。
 - 已验证：GitHub Actions 在提交 `ea2b2540866c88ecf594a1419ec34eba01ef6cb0` 上完成 `:prototype-compile:compileDebugKotlin`，结果为 `BUILD SUCCESSFUL`。本次只编译 Kotlin 源码，没有打包 APK。
