@@ -92,3 +92,37 @@
 - 暂停/恢复录像、录像中拍照、码率档位与长时存储空间处理尚未接入。
 - 应用的 Activity/TextureView 生命周期和镜头切换代码已进入工程，但仍需目标设备做完整用户流程验收。
 - 未完成的真机验证不以 CI 通过替代。
+
+
+## 第二轮生命周期复审与修复（2026-12-20）
+
+### 12. 录像会话可能在关闭回调之后才被排队启动
+
+**问题：** 录像控制器先登记 CameraVideoSession，之后才调用 start()。如果取消/关闭恰好发生在中间，close() 可能先在 cameraHandler 上完成，而后到达的 start() 仍有机会创建 Camera2 会话，使用已经开始释放的编码器输入 Surface。
+
+**修复：** 新增 CameraSessionStartGate。start、close 与关闭完成都在 Camera Handler 的串行队列上仲裁；关闭请求一旦登记，后续启动永久被拒绝。录像控制器还把 PREPARING 状态检查、VideoRecorder.start() 和 CameraVideoSession.start() 放入同一个状态锁内，避免取消插入检查与启动之间。
+
+### 13. 编码器 abort 失败后可能被错误标记为 IDLE 并丢失资源引用
+
+**问题：** 旧异常清理吞掉 VideoRecorder.abort() 的异常，随后无论是否真正释放资源都清空 recorder 引用并标记 IDLE。
+
+**修复：** abort 失败时保留 recorder 和输出文件所有权，维持 ERROR 状态并开放 retryCleanup()；协调器自动重试一次。未确认释放之前，不会将控制器伪装成空闲状态或丢弃资源引用。
+
+### 14. 视频方向提示未结合摄像头传感器方向
+
+**问题：** 旧 MainActivity 仅把屏幕旋转角度传给 MediaMuxer，未考虑摄像头 SENSOR_ORIENTATION 和前后摄像头方向。
+
+**修复：** 录像入口复用 CameraPhotoQualityPolicy.computeCaptureOrientation()，根据传感器方向、屏幕方向和镜头朝向生成 orientationHint。
+
+### 回归测试与验证边界
+
+- 新增 CameraSessionStartGateTest.kt 的 4 个用例，覆盖关闭先于启动、启动先于关闭、重复关闭、关闭完成后禁止启动。
+- 当前纯 JVM 单元测试总数为 16 项。
+- GitHub Actions 运行 50616472774：Kotlin 编译、JVM 单元测试、Android Lint、app:assembleDebug 全部成功。
+- 这些测试验证状态门逻辑与 Android 工程可构建性；并未在真实 Camera2 设备上触发 HAL 回调竞态。
+
+## 当前界面与画幅能力边界
+
+当前 app/MainActivity.kt 是新写的最小原生功能壳：预览区域下方两行四个标准 Android 按钮，分别为拍照、开始/停止录像、JPEG/RAW 切换、切换镜头。它不是原相机软件 UI 的复刻，也没有复用原软件的视觉组件。
+
+当前照片策略自动选择相机公开的最大输出尺寸，没有画幅比例选择控件；录像尺寸暂时固定为 1920×1080（16:9）；预览也没有按两档画幅比例做专门裁切。因此目前不能声称已兼容原软件的两种拍摄比例。后续应先核对原软件的两个实际比例，再同时实现照片输出尺寸选择、预览裁切/变换和录像比例策略，入口按钮沿用原软件的视觉规范。

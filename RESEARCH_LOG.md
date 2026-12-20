@@ -52,7 +52,7 @@
 - CameraPhotoQualityPolicyTest.kt：4 项方向计算与非法输入测试。
 - CameraPreviewFpsMonitorTest.kt：3 项传感器时间戳统计测试。
 - AacTimestampPolicyTest.kt：5 项测试覆盖 PCM 时间换算、音频先启动、相机先启动、REALTIME 到 MONOTONIC 换算和非法输入。
-- 当前纯 JVM 测试共 12 项。
+- CameraSessionStartGateTest.kt：新增 4 项测试，覆盖 start/close 顺序门控、重复关闭和关闭后拒绝启动。\n- 当前纯 JVM 测试共 16 项。
 
 ## 最新自动构建结果
 
