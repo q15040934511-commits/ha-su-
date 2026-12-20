@@ -13,6 +13,31 @@ class AacTimestampPolicyTest {
     }
 
     @Test
+    fun alignsAudioAndCameraAnchorsOnOneCommonOriginWhenAudioStartsFirst() {
+        val offsets = AacTimestampPolicy.createTrackOffsets(
+            firstAudioTimestampNs = 990_000_000L,
+            firstCameraTimestampNs = 1_000_000_000L
+        )
+        assertEquals(0L, offsets.audioStartOffsetUs)
+        assertEquals(10_000L, offsets.videoStartOffsetUs)
+        assertEquals(0L, AacTimestampPolicy.audioSamplePresentationTimeUs(0L, offsets))
+        assertEquals(10_000L, AacTimestampPolicy.videoSamplePresentationTimeUs(0L, offsets))
+        assertEquals(1_010_000L, AacTimestampPolicy.videoSamplePresentationTimeUs(1_000_000L, offsets))
+    }
+
+    @Test
+    fun alignsAudioAndCameraAnchorsOnOneCommonOriginWhenCameraStartsFirst() {
+        val offsets = AacTimestampPolicy.createTrackOffsets(
+            firstAudioTimestampNs = 1_015_000_000L,
+            firstCameraTimestampNs = 1_000_000_000L
+        )
+        assertEquals(15_000L, offsets.audioStartOffsetUs)
+        assertEquals(0L, offsets.videoStartOffsetUs)
+        assertEquals(15_000L, AacTimestampPolicy.audioSamplePresentationTimeUs(0L, offsets))
+        assertEquals(0L, AacTimestampPolicy.videoSamplePresentationTimeUs(0L, offsets))
+    }
+
+    @Test
     fun rejectsInvalidAudioTimelineInput() {
         try {
             AacTimestampPolicy.pcmFramesToPresentationTimeUs(-1L, 48_000)
