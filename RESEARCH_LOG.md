@@ -61,3 +61,37 @@
 4. 新增 SENSOR_TIMESTAMP 统计与设备诊断导出。
 5. 将 VideoRecorder 接入独立 CameraCaptureSession，并处理相机与编码器生命周期。
 6. 编译、静态检查、真机测试；记录每个镜头、光照、录像分辨率、帧率和温控结果。
+
+
+## 2026-12-20：源码复核与第一批代码原型
+
+### 新增仓库入口与文件
+- `README.md`：研究仓库导航与跨对话续接规则。
+- `prototype/CameraFpsPolicy.kt`：按 FPS ranges、SurfaceTexture 尺寸和最短帧间隔选择预览计划。
+- `prototype/VideoEncoderCapabilities.kt`：查询设备 AVC 编码器是否支持指定尺寸 / FPS。
+- `prototype/VideoRecorder.kt`：Surface 输入的 H.264 / MP4 录像原型。
+- `docs/CODE_REVIEW_AND_INTEGRATION.md`：源码路径核查。
+- `docs/CAMERA_CONTROLLER_PATCH_GUIDE.md`：预览与录像的集成补丁指南。
+- `docs/RESEARCH_CORRECTIONS.md`：区分 APK 6.2 与上游源码快照的证据边界。
+
+### 本轮交叉检验
+- 核对上游 `CameraController.createSession()`：现有会话含 Preview + JPEG，RAW 开启时增加 RAW Surface。
+- 核对 `CameraController.startPreview()`：使用 `TEMPLATE_PREVIEW` 和 repeating request；当前上游快照没有设置 AE FPS range。
+- 核对 `LensRepository.previewSize()`：按画幅比例、尺寸上限和像素面积选尺寸，没有按最短帧间隔筛选。
+- 核对 `MainActivity.maybeOpen()`：预览尺寸由 LensRepository 提供，再交给 CameraController。
+- 核对 `MainActivity.takePhoto()`：拍照流程仍独立调用 capture，录像应新增状态与会话管理，不要复用 shooting / pending。
+- 对照 Android 官方文档：AE FPS range 不能单独保证 60 FPS；实际帧率受会话内最慢输出流的最短帧间隔限制；建议在 SessionConfiguration 创建前设置 session parameters。
+- 对照 MediaCodec / MediaMuxer 文档：编码器 Surface 可接收相机输出，EOS 后必须 drain 完成，再结束 muxer。
+
+### 代码修订记录
+- VideoRecorder：确保 Surface、MediaMuxer 或 encoder 准备失败时清理已创建资源。
+- VideoRecorder：停止时只向 encoder 发送一次 EOS。
+- VideoRecorder：编码线程失败时先释放资源，再向调用方报告错误。
+- VideoEncoderCapabilities：单独验证 AVC 编码器的尺寸 / 帧率组合，不把编码器能力等同于 Camera2 能力。
+
+### 尚未完成 / 不能夸大的事项
+- 本仓库目前仍不是完整 Android 工程。
+- 上游 README 的版本标记与用户提供的 APK 版本不同，未证明源码与 APK 一一对应。
+- 上游仓库没有发现 LICENSE 文件；未取得明确授权前，不复制上游完整源文件。
+- 当前代码原型没有完成 Gradle 编译、Lint、设备安装或真机测试。
+- Camera2 预览 60 FPS 与录像多 Surface 组合必须在 iQOO Z9 实测；理论参数不等于硬件保证。
