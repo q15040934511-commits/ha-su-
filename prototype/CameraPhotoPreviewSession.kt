@@ -48,7 +48,8 @@ class CameraPhotoPreviewSession(
     private var started = false
     private var configurationPending = false
     private var closeRequested = false
-    private var closeCompletion: (() -> Unit)? = null
+    private val closeCallbacks = mutableListOf<() -> Unit>()
+    private var closeCompleted = false
     private var listener: Listener? = null
 
     fun start(listener: Listener) {
@@ -88,7 +89,7 @@ class CameraPhotoPreviewSession(
                             if (closeRequested) {
                                 try { session.close() } catch (_: Exception) {
                                     currentSession = null
-                                    finishCloseCallback()
+                                    finishCloseCallbacks()
                                 }
                                 return
                             }
@@ -106,13 +107,13 @@ class CameraPhotoPreviewSession(
                                 session.close()
                             } catch (_: Exception) {
                                 if (currentSession === session) currentSession = null
-                                if (closeRequested) finishCloseCallback()
+                                if (closeRequested) finishCloseCallbacks()
                             }
                         }
 
                         override fun onClosed(session: CameraCaptureSession) {
                             if (currentSession === session) currentSession = null
-                            if (closeRequested) finishCloseCallback()
+                            if (closeRequested) finishCloseCallbacks()
                         }
                     }
                 )
@@ -132,7 +133,7 @@ class CameraPhotoPreviewSession(
             } catch (t: Throwable) {
                 configurationPending = false
                 dispatchError(listener, "Unable to create photo preview session.", t)
-                if (closeRequested) finishCloseCallback()
+                if (closeRequested) finishCloseCallbacks()
             }
         }
     }
@@ -208,33 +209,44 @@ class CameraPhotoPreviewSession(
 
     fun close(onClosed: () -> Unit = {}) {
         cameraHandler.post {
-            if (closeRequested) {
-                if (closeCompletion == null) closeCompletion = onClosed
+            if (closeCompleted) {
+                callbackExecutor.execute(onClosed)
                 return@post
             }
+
+            closeCallbacks += onClosed
+            if (closeRequested) return@post
             closeRequested = true
-            closeCompletion = onClosed
+
+            // CameraCaptureSession.close() cancels repeating requests and
+            // closes the session. Do not wait for a separate repeating-stop
+            // callback before beginning the close operation.
             if (configurationPending) return@post
 
             val session = currentSession
             if (session == null) {
-                finishCloseCallback()
+                finishCloseCallbacks()
                 return@post
             }
-            try { session.stopRepeating() } catch (_: Exception) {}
+
             try {
                 session.close()
-            } catch (_: Exception) {
-                currentSession = null
-                finishCloseCallback()
+            } catch (t: Throwable) {
+                dispatchError(target = listener, message = "Unable to close the photo preview session.", cause = t)
+                if (currentSession === session) currentSession = null
+                finishCloseCallbacks()
             }
         }
     }
 
-    private fun finishCloseCallback() {
-        val callback = closeCompletion ?: return
-        closeCompletion = null
-        callbackExecutor.execute(callback)
+    private fun finishCloseCallbacks() {
+        if (closeCompleted) return
+        closeCompleted = true
+        val callbacks = closeCallbacks.toList()
+        closeCallbacks.clear()
+        callbacks.forEach { callback ->
+            callbackExecutor.execute(callback)
+        }
     }
 
     private fun dispatchError(
