@@ -56,6 +56,20 @@ object CameraPhotoQualityPolicy {
         )
     }
 
+    fun computeCaptureOrientation(
+        sensorOrientationDegrees: Int,
+        deviceOrientationDegrees: Int,
+        frontFacing: Boolean
+    ): Int {
+        require(sensorOrientationDegrees in 0..359 && sensorOrientationDegrees % 90 == 0)
+        require(deviceOrientationDegrees in 0..359 && deviceOrientationDegrees % 90 == 0)
+        return if (frontFacing) {
+            (sensorOrientationDegrees + deviceOrientationDegrees) % 360
+        } else {
+            (sensorOrientationDegrees - deviceOrientationDegrees + 360) % 360
+        }
+    }
+
     fun exifOrientationForDegrees(degrees: Int): Int {
         require(degrees in 0..359 && degrees % 90 == 0) {
             "Photo orientation must be 0, 90, 180, or 270 degrees."
