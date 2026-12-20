@@ -38,6 +38,7 @@ class CameraPhotoPreviewSession(
     interface Listener {
         fun onConfigured(session: CameraCaptureSession)
         fun onStats(stats: CameraPreviewFpsMonitor.Stats)
+        fun onFrameFailure(reason: Int) {}
         fun onError(message: String, cause: Throwable? = null)
     }
 
@@ -164,10 +165,7 @@ class CameraPhotoPreviewSession(
                     request: CaptureRequest,
                     failure: android.hardware.camera2.CaptureFailure
                 ) {
-                    dispatchError(
-                        target,
-                        "A photo-preview frame failed (reason=${failure.reason})."
-                    )
+                    callbackExecutor.execute { target.onFrameFailure(failure.reason) }
                 }
             }, cameraHandler)
 
