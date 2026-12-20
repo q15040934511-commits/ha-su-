@@ -89,7 +89,10 @@ class VideoRecordingController(
                     height = height,
                     fps = fps,
                     bitRate = bitRate,
-                    orientationHint = orientationHint
+                    orientationHint = orientationHint,
+                    onAudioError = { error ->
+                        fail("Microphone/AAC capture failed.", error)
+                    }
                 )
                 val encoderSurface = videoRecorder.prepare()
 
@@ -102,7 +105,10 @@ class VideoRecordingController(
                     cameraHandler = cameraHandler,
                     callbackExecutor = callbackExecutor,
                     physicalCameraId = physicalCameraId,
-                    targetFps = fps
+                    targetFps = fps,
+                    onRepeatingStarted = {
+                        videoRecorder.startAudioCapture()
+                    }
                 )
 
                 val rejected = synchronized(lock) {
@@ -115,8 +121,13 @@ class VideoRecordingController(
                     }
                 }
                 if (rejected) {
-                    videoSession.close()
-                    videoRecorder.abort()
+                    // The Camera2 session must release its encoder Surface
+                    // before the recorder is allowed to release that Surface.
+                    videoSession.close {
+                        worker.execute {
+                            try { videoRecorder.abort() } catch (_: Exception) {}
+                        }
+                    }
                     return@execute
                 }
                 videoRecorder.start()
