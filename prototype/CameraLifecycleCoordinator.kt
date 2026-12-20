@@ -351,6 +351,16 @@ class CameraLifecycleCoordinator(
                 dispatchError(listener, "Video recording can only start from photo-ready state.")
                 return@post
             }
+            if (contextOrApp.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                dispatchError(
+                    listener,
+                    "Microphone permission is required for AAC audio recording.",
+                    SecurityException("RECORD_AUDIO permission has not been granted.")
+                )
+                return@post
+            }
             val device = cameraDevice
             val cameraInfo = characteristics
             if (device == null || cameraInfo == null) {
