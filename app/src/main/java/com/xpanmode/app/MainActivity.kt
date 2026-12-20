@@ -48,6 +48,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
     private lateinit var switchButton: Button
 
     private var previewSurface: Surface? = null
+    private var pendingSurfaceTexture: SurfaceTexture? = null
     private var coordinator: CameraLifecycleCoordinator? = null
     private var cameraIds: List<String> = emptyList()
     private var selectedCameraId: String? = null
@@ -138,8 +139,12 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
 
             if (activityDestroying || surfaceDestroyed) {
                 releasePreviewSurface()
-                try { coordinator?.dispose() } catch (_: Exception) {}
-                cameraThread.quitSafely()
+                val oldCoordinator = coordinator
+                coordinator = null
+                try { oldCoordinator?.dispose() } catch (_: Exception) {}
+                if (activityDestroying) {
+                    cameraThread.quitSafely()
+                }
             }
         }
     }
@@ -270,12 +275,12 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         surfaceDestroyed = true
+        pendingSurfaceTexture = surface
         coordinator?.close()
         if (coordinator == null) {
             releasePreviewSurface()
         }
-        // Keep framework ownership of the SurfaceTexture; the Surface wrapper
-        // is released after Camera2 confirms that the session has closed.
+        // This Activity releases the SurfaceTexture after Camera2 closes.
         return false
     }
 
@@ -352,12 +357,21 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
     }
 
     private fun togglePhotoFormat() {
-        selectedFormat = if (selectedFormat == CameraPhotoQualityPolicy.Format.JPEG) {
+        val next = if (selectedFormat == CameraPhotoQualityPolicy.Format.JPEG) {
             CameraPhotoQualityPolicy.Format.RAW_DNG
         } else {
             CameraPhotoQualityPolicy.Format.JPEG
         }
-        coordinator?.setPhotoFormat(selectedFormat)
+        val id = selectedCameraId ?: return
+        try {
+            val manager = getSystemService(CameraManager::class.java)
+            val characteristics = manager.getCameraCharacteristics(id)
+            CameraPhotoQualityPolicy.select(characteristics, next)
+            selectedFormat = next
+            coordinator?.setPhotoFormat(next)
+        } catch (t: Throwable) {
+            statusText.text = "当前镜头不支持所选照片格式：${t.message}"
+        }
     }
 
     private fun toggleRecording() {
@@ -464,6 +478,8 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
     private fun releasePreviewSurface() {
         try { previewSurface?.release() } catch (_: Exception) {}
         previewSurface = null
+        try { pendingSurfaceTexture?.release() } catch (_: Exception) {}
+        pendingSurfaceTexture = null
     }
 
     private fun dp(value: Int): Int {
