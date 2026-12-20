@@ -52,19 +52,19 @@
 - CameraPhotoQualityPolicyTest.kt：4 项方向计算与非法输入测试。
 - CameraPreviewFpsMonitorTest.kt：3 项传感器时间戳统计测试。
 - AacTimestampPolicyTest.kt：5 项测试覆盖 PCM 时间换算、音频先启动、相机先启动、REALTIME 到 MONOTONIC 换算和非法输入。
-- CameraSessionStartGateTest.kt：新增 4 项测试，覆盖 start/close 顺序门控、重复关闭和关闭后拒绝启动。\n- 当前纯 JVM 测试共 16 项。
+- CameraSessionStartGateTest.kt：新增 4 项测试，覆盖 start/close 顺序门控、重复关闭和关闭后拒绝启动。
+- 当前纯 JVM 测试共 16 项。
 
 ## 最新自动构建结果
 
-- GitHub Actions：`50614392557`
-- 本次构建使用的应用源码提交：`3389da94e65da8ec5c8ead1d8586ed70ba5c7593`
+- GitHub Actions：`50616472774`
+- 应用源码提交：`87350d81279f8869bbbd8d0e507029c6e9ba25a2`
 - Kotlin 共享源码与 Android app 编译：成功。
-- 12 项 JVM 单元测试：成功。
+- 16 项 JVM 单元测试：成功（原有 12 项 + 新增生命周期门控 4 项）。
 - prototype-compile 与 app Android Lint：成功。
-- app:assembleDebug：成功，CI 已实际组装 Debug APK。
-- 当前 main 后续只有 README、研究记录、代码审计和路线文档更新，没有再修改应用源码。
-- 工作流没有上传 APK Artifact；因此本次结果证明 Android 应用工程可以构建，不代表已经发布可下载 APK。
-- [查看成功的完整 CI 运行](https://github.com/q15040934511-commits/ha-su-/actions/runs/50614392557)。
+- app:assembleDebug：成功，CI 已实际组装 Debug APK；工作流没有上传 APK Artifact。
+- 本轮修复录像启动/关闭竞态、异常清理丢失资源引用和视频方向提示。
+- [查看成功的完整 CI 运行](https://github.com/q15040934511-commits/ha-su-/actions/runs/50616472774)。
 
 ## 已知边界
 
