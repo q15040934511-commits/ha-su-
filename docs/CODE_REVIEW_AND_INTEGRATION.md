@@ -102,12 +102,12 @@
 - VideoRecordingController 先关闭相机录像 Session，再释放 encoder Surface。
 - VideoRecorder 只在 EOS 排空成功后停止 muxer，并对失败 / 空文件做清理。
 
-上述是源码逻辑审查，不等于 Kotlin / Gradle 编译或真机验证。
+上述是源码逻辑审查。独立 Kotlin 原型随后已通过 GitHub Actions 的 Android Library 编译任务 `:prototype-compile:compileDebugKotlin`（run `50607925369`，提交 `ea2b2540866c88ec594a1419ec34eba01ef6cb0`，日志为 `BUILD SUCCESSFUL in 31s`）。该任务只编译 Kotlin 源码，没有执行 APK 打包。
 
 ## 8. 未完成项
 
 - 没有完整 Android Studio 工程和可确认对应 6.2 APK 的源码基线。
-- 当前研究环境没有完整 Android Gradle / SDK 构建配置，未完成 Gradle 编译和 Android Lint。
+- 独立原型已通过 Kotlin / Android Library 编译；尚未完成 Android Lint、单元测试和静态分析。
 - 还没有在 iQOO Z9 上运行 Camera2Diagnostics。
 - 尚未测量拍照预览的真实 60 FPS。
 - 尚未测量 Preview + Encoder 的 1080p60 持续录像。
@@ -115,4 +115,4 @@
 - 尚未验证 RAW DNG 输出完整性、JPEG / RAW 多输出与 60 FPS 的共同可行性。
 - 尚未接入原应用 UI、Activity 生命周期和媒体缩略图流程。
 
-因此当前准确状态是：**独立 Camera2 / MediaCodec 改造代码原型已经写入私人仓库，主要生命周期经过人工交叉复核；尚未完成原应用集成、正式编译和真机验收。**
+因此当前准确状态是：**独立 Camera2 / MediaCodec 改造代码原型已经写入私人仓库，主要生命周期经过人工交叉复核，并通过独立 Kotlin 编译；尚未集成进与 6.2 APK 对应的完整相机工程，也尚未完成 Lint、真机验收或 APK 打包。**
