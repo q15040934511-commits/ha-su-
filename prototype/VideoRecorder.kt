@@ -181,7 +181,6 @@ class VideoRecorder(
             onFirstAudioTimestamp = { timestampNs ->
                 if (firstAudioCaptureTimestampNs == null) {
                     firstAudioCaptureTimestampNs = timestampNs
-                    startMuxerWhenReady()
                 }
             }
         )
@@ -196,7 +195,6 @@ class VideoRecorder(
         require(timestampNs > 0L) { "Camera sensor timestamp must be positive." }
         if (firstCameraCaptureTimestampNs == null) {
             firstCameraCaptureTimestampNs = timestampNs
-            startMuxerWhenReady()
         }
     }
 
