@@ -36,6 +36,7 @@ class VideoRecordingController(
     private val bitRate: Int,
     private val orientationHint: Int = 0,
     private val physicalCameraId: String? = null,
+    private val originalCameraController: Any? = null,
     private val highSpeed: Boolean = false,
     private val stabilizationEnabled: Boolean = false
 ) {
@@ -141,6 +142,7 @@ class VideoRecordingController(
                     fpsRange = fpsRange,
                     cameraHandler = cameraHandler,
                     callbackExecutor = callbackExecutor,
+                    originalCameraController = originalCameraController,
                     physicalCameraId = physicalCameraId,
                     highSpeed = highSpeed,
                     highSpeedSize = if (highSpeed) android.util.Size(width, height) else null,
@@ -228,6 +230,14 @@ class VideoRecordingController(
             }
         }
         return true
+    }
+
+    /** Forward original UI control changes to the active recording Camera2 request. */
+    fun updateOriginalControls() {
+        val session = synchronized(lock) {
+            if (state == State.RECORDING) cameraSession else null
+        } ?: return
+        session.updateOriginalControls()
     }
 
     /**

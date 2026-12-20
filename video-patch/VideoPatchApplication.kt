@@ -43,6 +43,7 @@ import android.widget.Toast
 import com.xpanmode.app.prototype.VideoMediaStorePublisher
 import com.xpanmode.app.prototype.VideoRecordingController
 import com.xpanmode.app.prototype.VideoEncoderCapabilities
+import com.xpanmode.app.prototype.VideoControlPolicy
 import java.io.File
 import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
@@ -74,6 +75,12 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
 
         @Volatile private var instance: VideoPatchApplication? = null
 
+        /** Called before the original Controller returns because its photo Session is closed. */
+        @JvmStatic
+        fun onOriginalCameraControlsChanged(cameraController: Any) {
+            instance?.onOriginalCameraControlsChangedInternal(cameraController)
+        }
+
         /** Called after Hassle Kam applies its original negative filter to the frozen preview. */
         @JvmStatic
         fun captureInstantFrame(activity: Activity) {
@@ -104,6 +111,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
     private var watchRunnable: Runnable? = null
     private val hookedViews = WeakHashMap<View, Boolean>()
     @Volatile private var activeController: VideoRecordingController? = null
+    @Volatile private var activeOriginalCameraController: Any? = null
     @Volatile private var ownerActivity: WeakReference<Activity>? = null
     private val warnedPreview60 = WeakHashMap<Activity, Boolean>()
     private var recordingShutter: WeakReference<View>? = null
@@ -151,6 +159,11 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
     override fun onActivityStopped(activity: Activity) {}
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
 
+    private fun onOriginalCameraControlsChangedInternal(cameraController: Any) {
+        if (activeOriginalCameraController !== cameraController) return
+        activeController?.updateOriginalControls()
+    }
+
     private fun isTargetActivity(activity: Activity): Boolean =
         activity.javaClass.name == "com.xpanmode.app.MainActivity"
 
@@ -184,7 +197,6 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.toList().orEmpty()
         val preview60 = ranges.firstOrNull { it.lower == 60 && it.upper == 60 }
-            ?: ranges.filter { it.upper == 60 && it.lower <= 60 }.maxByOrNull { it.lower }
         if (preview60 == null) {
             if (warnedPreview60.put(activity, true) == null) {
                 Log.w("HK62Camera", "No preview FPS range reaching 60 was advertised: $ranges")
@@ -728,6 +740,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                 val controller = VideoRecordingController(
                     context = activity,
                     cameraDevice = device,
+                    originalCameraController = camera,
                     characteristics = chars,
                     previewSurface = previewSurface,
                     cameraHandler = cameraHandler,
@@ -742,6 +755,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                     highSpeed = profile.highSpeed,
                     stabilizationEnabled = eisRequested && !profile.highSpeed
                 )
+                activeOriginalCameraController = camera
                 activeController = controller
                 ownerActivity = WeakReference(activity)
                 val accepted = controller.start(output, object : VideoRecordingController.Listener {
@@ -774,6 +788,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                     override fun onSaved(file: File) {
                         controller.dispose()
                         activeController = null
+                        activeOriginalCameraController = null
                         ownerActivity = null
                         hideRecordingIndicator(activity)
                         restoreOriginalPhotoCamera(activity)
@@ -807,6 +822,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                         if (controller.state == VideoRecordingController.State.IDLE) {
                             try { controller.dispose() } catch (_: Throwable) {}
                             activeController = null
+                            activeOriginalCameraController = null
                             ownerActivity = null
                             restoreOriginalPhotoCamera(activity)
                         } else {
@@ -815,6 +831,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                                 if (controller.state == VideoRecordingController.State.IDLE) {
                                     try { controller.dispose() } catch (_: Throwable) {}
                                     activeController = null
+                                    activeOriginalCameraController = null
                                     ownerActivity = null
                                     restoreOriginalPhotoCamera(activity)
                                 }
@@ -826,6 +843,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                 if (!accepted) {
                     try { controller.dispose() } catch (_: Throwable) {}
                     activeController = null
+                    activeOriginalCameraController = null
                     ownerActivity = null
                     Toast.makeText(activity, "录像启动请求未被接受，请重新尝试。", Toast.LENGTH_LONG).show()
                     restoreOriginalPhotoCamera(activity)

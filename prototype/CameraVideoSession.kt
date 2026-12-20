@@ -38,6 +38,7 @@ class CameraVideoSession(
     private val fpsRange: Range<Int>?,
     private val cameraHandler: Handler,
     private val callbackExecutor: Executor,
+    private val originalCameraController: Any? = null,
     private val physicalCameraId: String? = null,
     private val highSpeed: Boolean = false,
     private val highSpeedSize: Size? = null,
@@ -206,59 +207,128 @@ class CameraVideoSession(
         if (changed) config.setSessionParameters(builder.build())
     }
 
-    private fun startRepeating(session: CameraCaptureSession) {
-        try {
-            val builder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
-            builder.addTarget(previewSurface)
-            builder.addTarget(encoderSurface)
-            builder.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
-            builder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
-            builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
+    private fun buildRecordingRequest(): CaptureRequest.Builder {
+        val builder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+        builder.addTarget(previewSurface)
+        builder.addTarget(encoderSurface)
+        builder.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+        builder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+        builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
 
-            fpsRange?.let { range ->
-                val advertised = if (highSpeed) {
-                    val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                    highSpeedSize != null && map != null && runCatching {
-                        map.getHighSpeedVideoFpsRangesFor(highSpeedSize).contains(range)
-                    }.getOrDefault(false)
-                } else {
-                    characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-                        ?.contains(range) == true
-                }
-                require(advertised) { "Requested ${if (highSpeed) "high-speed " else ""}FPS range $range is not advertised." }
-                builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
+        fpsRange?.let { range ->
+            val advertised = if (highSpeed) {
+                val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                highSpeedSize != null && map != null && runCatching {
+                    map.getHighSpeedVideoFpsRangesFor(highSpeedSize).contains(range)
+                }.getOrDefault(false)
+            } else {
+                characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                    ?.contains(range) == true
             }
+            require(advertised) { "Requested FPS range " + range + " is not advertised." }
+            if (!highSpeed) {
+                require(range.lower == range.upper) {
+                    "Regular video recording requires a fixed FPS range; received " + range + "."
+                }
+            }
+            builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
+        }
 
-            val eisOn = stabilizationEnabled && eisSupported && !highSpeed
-            builder.set(
-                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                if (eisOn) CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
-                else CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
-            )
+        val eisOn = stabilizationEnabled && eisSupported && !highSpeed
+        builder.set(
+            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+            if (eisOn) CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+            else CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+        )
 
+        if (originalCameraController != null && !highSpeed) {
+            applyOriginalCameraControllerState(builder)
+        } else {
             val afModes = characteristics.get(
                 CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES
             ) ?: IntArray(0)
             when {
                 afModes.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO) ->
-                    builder.set(
-                        CaptureRequest.CONTROL_AF_MODE,
-                        CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO
-                    )
+                    builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
                 afModes.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE) ->
-                    builder.set(
-                        CaptureRequest.CONTROL_AF_MODE,
-                        CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-                    )
+                    builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                 afModes.contains(CameraMetadata.CONTROL_AF_MODE_AUTO) ->
-                    builder.set(
-                        CaptureRequest.CONTROL_AF_MODE,
-                        CameraMetadata.CONTROL_AF_MODE_AUTO
-                    )
+                    builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
             }
+        }
+        return builder
+    }
 
-            // Start microphone input immediately before the first camera
-            // frame is scheduled, keeping the two track timelines close.
+    /**
+     * Reuses the exact camera-state mapping already implemented by Hassle Kam 6.2.
+     * Invoked on cameraHandler, matching the original CameraController threading model.
+     */
+    private fun applyOriginalCameraControllerState(builder: CaptureRequest.Builder) {
+        val controller = originalCameraController ?: return
+        try {
+            val builderClass = CaptureRequest.Builder::class.java
+            controller.javaClass.getDeclaredMethod("applyCommon", builderClass)
+                .apply { isAccessible = true }
+                .invoke(controller, builder)
+            controller.javaClass.getDeclaredMethod("applyZoom", builderClass)
+                .apply { isAccessible = true }
+                .invoke(controller, builder)
+
+            // Photo AUTO is a one-shot flash pulse, never a continuous video light.
+            // Only original mode 2 maps to a persistent Torch request while recording.
+            val flashMode = (controller.javaClass.getMethod("getFlashMode").invoke(controller) as? Number)
+                ?.toInt() ?: VideoControlPolicy.FLASH_OFF
+            val flashAvailable = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            val torchOn = VideoControlPolicy.shouldEnableTorch(flashMode, flashAvailable)
+            builder.set(
+                CaptureRequest.FLASH_MODE,
+                if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF
+            )
+
+            // Preserve manual focus (AF OFF); otherwise prefer continuous-video AF.
+            val currentAfMode = builder.get(CaptureRequest.CONTROL_AF_MODE)
+            val afModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+                ?: IntArray(0)
+            if (currentAfMode != CameraMetadata.CONTROL_AF_MODE_OFF &&
+                afModes.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+            ) {
+                builder.set(
+                    CaptureRequest.CONTROL_AF_MODE,
+                    CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+                )
+            }
+        } catch (t: Throwable) {
+            throw IllegalStateException(
+                "Unable to mirror the original Hassle Kam controls into the video request.",
+                t.cause ?: t
+            )
+        }
+    }
+
+    /** Update the running session without recreating it or releasing its surfaces. */
+    fun updateOriginalControls() {
+        cameraHandler.post {
+            if (highSpeed || originalCameraController == null || isStopping || startGate.isClosing()) {
+                return@post
+            }
+            val session = captureSession ?: return@post
+            if (!repeatingStarted) return@post
+            try {
+                repeatingSequenceId = session.setRepeatingRequest(
+                    buildRecordingRequest().build(),
+                    captureCallback,
+                    cameraHandler
+                )
+            } catch (t: Throwable) {
+                dispatchError(listener, "Unable to update the active recording controls.", t)
+            }
+        }
+    }
+
+    private fun startRepeating(session: CameraCaptureSession) {
+        try {
+            val builder = buildRecordingRequest()
+            // Start microphone input immediately before the first camera frame is scheduled.
             onBeforeRepeating?.invoke()
             val recordRequest = builder.build()
             repeatingSequenceId = if (highSpeed) {
@@ -273,13 +343,8 @@ class CameraVideoSession(
                 session.setRepeatingRequest(recordRequest, captureCallback, cameraHandler)
             }
             repeatingStarted = true
-            callbackExecutor.execute {
-                listener?.onStarted()
-            }
+            callbackExecutor.execute { listener?.onStarted() }
         } catch (t: Throwable) {
-            // Keep the session reference intact. The controller receives the
-            // error and closes the session through close(onClosed), so it can
-            // wait for Camera2 to stop referencing the encoder Surface.
             dispatchError(listener, "Unable to start Camera2 recording preview.", t)
         }
     }

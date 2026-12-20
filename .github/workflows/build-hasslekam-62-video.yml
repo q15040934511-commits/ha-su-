@@ -60,7 +60,7 @@ jobs:
           mkdir -p video-patch/patch/src/main/java/com/xpanmode/app/patch
           mkdir -p video-patch/patch/src/main/java/com/xpanmode/app/prototype
           cp video-patch/VideoPatchApplication.kt video-patch/patch/src/main/java/com/xpanmode/app/patch/
-          for f in AacAudioCapture.kt AacTimestampPolicy.kt CameraFpsPolicy.kt CameraPreviewFpsMonitor.kt CameraSessionStartGate.kt CameraVideoSession.kt VideoEncoderCapabilities.kt VideoMediaStorePublisher.kt VideoRecorder.kt VideoRecordingController.kt; do
+          for f in AacAudioCapture.kt AacTimestampPolicy.kt CameraFpsPolicy.kt CameraPreviewFpsMonitor.kt CameraSessionStartGate.kt CameraVideoSession.kt VideoControlPolicy.kt VideoEncoderCapabilities.kt VideoMediaStorePublisher.kt VideoRecorder.kt VideoRecordingController.kt; do
             cp "prototype/$f" video-patch/patch/src/main/java/com/xpanmode/app/prototype/
           done
           gradle -p video-patch :patch:assembleRelease --no-daemon
@@ -166,6 +166,27 @@ jobs:
           s=s[:result_end]+replace_hook+s[result_end:]
           p.write_text(s)
           print("Connected the original negative-filter frame and replaced the same saved-photo URI after PhotoProcessor returns.")
+          PY
+          CAMERA_CONTROLLER=$(find /tmp/hk62/decoded -path '*smali*' -name CameraController.smali | head -1)
+          test -n "$CAMERA_CONTROLLER"
+          python3 - "$CAMERA_CONTROLLER" <<'PY'
+          import sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          s=p.read_text()
+          marker="VideoPatchApplication;->onOriginalCameraControlsChanged"
+          if marker in s:
+              raise SystemExit("Original camera controls bridge hook already exists")
+          needle=".method private final updatePreview()V\n    .locals 5\n"
+          if needle not in s:
+              raise SystemExit("Could not locate CameraController.updatePreview() entry")
+          hook=(
+              needle
+              + "    invoke-static {p0}, Lcom/xpanmode/app/patch/VideoPatchApplication;->onOriginalCameraControlsChanged(Ljava/lang/Object;)V\n"
+          )
+          s=s.replace(needle, hook, 1)
+          p.write_text(s)
+          print("Connected original CameraController state changes to the active video repeating request.")
           PY
           apktool b /tmp/hk62/decoded -o /tmp/hk62/unsigned.apk
           cp /tmp/hk62/dex/classes.dex /tmp/classes4.dex
