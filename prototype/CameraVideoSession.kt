@@ -9,6 +9,7 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
+import android.os.Build
 import android.os.Handler
 import android.util.Range
 import android.view.Surface
@@ -148,6 +149,9 @@ class CameraVideoSession(
 
     private fun outputConfiguration(surface: Surface): OutputConfiguration {
         return OutputConfiguration(surface).also { output ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                output.setTimestampBase(OutputConfiguration.TIMESTAMP_BASE_SENSOR)
+            }
             physicalCameraId?.let { id ->
                 output.setPhysicalCameraId(id)
             }
