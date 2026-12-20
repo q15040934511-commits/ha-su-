@@ -1,5 +1,8 @@
 package com.xpanmode.app.prototype
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.os.Handler
@@ -21,6 +24,7 @@ import java.util.concurrent.Executors
  * are intentionally left for later stages.
  */
 class VideoRecordingController(
+    private val context: Context,
     private val cameraDevice: CameraDevice,
     private val characteristics: CameraCharacteristics,
     private val previewSurface: Surface,
@@ -70,6 +74,17 @@ class VideoRecordingController(
      * only after onSaved() confirms that muxing completed successfully.
      */
     fun start(file: File, listener: Listener): Boolean {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            callbackExecutor.execute {
+                listener.onError(
+                    "Microphone permission is required for AAC audio recording.",
+                    SecurityException("RECORD_AUDIO permission has not been granted.")
+                )
+            }
+            return false
+        }
         // Never let a failed prepare() cleanup delete a pre-existing user file.
         if (file.exists()) return false
         synchronized(lock) {
@@ -84,6 +99,7 @@ class VideoRecordingController(
         worker.execute {
             try {
                 val videoRecorder = VideoRecorder(
+                    context = context,
                     outputFile = file,
                     width = width,
                     height = height,
