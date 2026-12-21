@@ -217,3 +217,15 @@ https://github.com/q15040934511-commits/Adaptive-Frosted-Glass
 | LUT | `docs/LUT_CURATED_CATALOG.md` | 实际可下载 `.cube` 资源与适用主题清单 |
 
 最新构建请查看 GitHub Actions 分支历史；若有编译失败，应先按 job log 修复再发布。旧版发行版的删除由 `publish-camera-replacement.yml` 在新 APK 成功生成并校验后执行。
+
+
+## 9. 本地优先执行后的最新修订（2026-12-21）
+
+- `AdaptiveFrostedPanelDrawable.kt`：低分辨率 blur 已移出主线程；单线程 Executor + AtomicBoolean 只允许一个 blur 任务在途；generation token 丢弃暂停或 TextureView 重建前的陈旧计算结果。
+- `VideoPatchApplication.kt`：主题 panel root 扩大到任意 View，避免 DrawerView 不是 ViewGroup 时漏接；CameraLayout 根背景随主题切换；白色日间设置不再保留两张固定黑色录像规格卡。
+- `FrameOverlayView` 已在原版 CameraLayout 字段中确认，borderless 主题按该类名隐藏框线装饰。
+- 本地策略断言 11/11 通过；玻璃 Drawable 核心 Kotlin 代码使用最小 Android API stub 编译通过；原 focusAt Smali hook 静态匹配检查通过。
+- 完整 Android APK 构建仍受本地没有 Gradle/Android SDK/android.jar/Apktool 阻塞；不得将上述本地纯 JVM/stub 检查说成 APK 构建成功。
+- 用户要求以后本地优先；自动发布删除工作流已移除，后续只在本地确有构建条件时打包。发行版中出现的 3 条新预发行记录是此前自动 workflow 已运行造成的中间产物，并不完全对应当前 branch HEAD。
+- 详细本地环境和验证明细见 `docs/LOCAL_BUILD_STATUS.md`。
+
