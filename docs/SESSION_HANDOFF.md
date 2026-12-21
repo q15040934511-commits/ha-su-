@@ -125,9 +125,24 @@ Purpose: validation workflow and accurate build notes.
 - Final original Hassle Kam 6.2 APK run 50646931941: success. Download/verify exact Chinese base APK, compile helper DEX, patch original APK, write build notes and upload installable APK all succeeded.
 - Final Artifact ID: 17374312028.
 - Final Artifact URL: https://github.com/q15040934511-commits/ha-su-/actions/runs/50646931941/artifacts/17374312028.
-- Final APK SHA-256: fee5321ed8d352a5cf19e07a9c47bd46c8e74aead9f37d89b0a37d739270a7dc.
+- Final APK SHA-256: fee5321dea751ce627deccd86e29225a478763f1054509b2e184375885c5c684.
 - APK size: 8,152,246 bytes; package: com.xpanmode.app.cn.video.
 - Final build notes correctly distinguish fixed 1080p60 [60,60] from 4K30 bounded ranges (e.g. [15,30]); the latter can run below 30fps and must not be labeled fixed 30fps.
 - Local extracted file path during this session: /mnt/data/hk62-final-release-candidate/HassleKam-6.2-Video-Test.apk.
 - This is a GitHub Actions artifact, not a permanent GitHub Release. The workflow's apksigner verify and zip integrity steps passed.
 - Device acceptance remains outstanding: zoom/EV/MF/ISO/shutter/WB, focus trigger, Torch switching, 60fps, 4K30, EIS, MP4 PTS external cross-check, audio sync and long recording.
+
+## 13. 完成度审计补充（2026-12-21，优先阅读）
+
+最新全面审计见 [docs/COMPLETION_GAP_AUDIT.md](COMPLETION_GAP_AUDIT.md)。若本文件较早章节中的摘要与该报告不同，以该审计中按源码与 Actions 日志复核后的信息为准。
+
+关键纠正：
+- 原版 APK 最新构建 run `50646931941` 成功；job log 记录的 APK SHA-256 是 `fee5321dea751ce627deccd86e29225a478763f1054509b2e184375885c5c684`。旧记录中的 `fee5321ed8d...` 是抄写错误。
+- Actions Artifact digest `2c0d7431...` 是 ZIP 包摘要，不是 APK 摘要。Artifact ID `17374312028`，页面：https://github.com/q15040934511-commits/ha-su-/actions/runs/50646931941/artifacts/17374312028
+- run `50646931941` 的构建 head 是 `c8011fb...`，当前 branch HEAD 是 `f22c7f7...`。后续提交为文档更新；核心录像源码文件 blob SHA 与构建提交相同，所以运行时代码一致。
+- 录像 request 已桥接 zoom、EV、手动曝光/ISO、MF、WB 和 Torch 映射；触屏 AF_TRIGGER_START、Torch CaptureResult 回读、SessionConfiguration 双输出探测、SurfaceTexture 原 buffer size 恢复、MediaExtractor 最终文件核验仍未完成。
+- 1080p60 和 4K30 仅代表经过静态能力筛选后的请求档位，仍然没有用户手机实测；4K30 若采用 `[15,30]` 等范围，不保证实际固定 30fps。
+- 主题任务仍未进入运行 UI：四套主题、两个实时毛玻璃面板、设置主题入口、移除橙色、开关滑块弹性动效均未实现。
+- 三个独立子代理没有启动；目前只有三个内部审查视角。
+- 上次回复中的本地 sandbox APK 路径在本次运行环境不存在，后续不要继续引用。使用上方 GitHub Artifact 页面，或先重新下载/物化并验证文件。
+
