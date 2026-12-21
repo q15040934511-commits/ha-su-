@@ -197,7 +197,7 @@ jobs:
           marker="VideoPatchApplication;->onOriginalTapFocusRequested"
           if marker in s:
               raise SystemExit("Tap-focus bridge hook already exists")
-          match=re.search(r"(?m)^\\.method [^\\n]*\\bfocusAt\\(FFFZ\\)V\\n", s)
+          match=re.search(r"(?m)^\.method [^\n]*\bfocusAt\(FFFZ\)V\n", s)
           if not match:
               raise SystemExit("Could not locate CameraController.focusAt(FFFZ)V")
           end=s.find(".end method", match.end())
@@ -206,9 +206,9 @@ jobs:
           body=s[match.end():end]
           hook="    invoke-static {p0}, Lcom/xpanmode/app/patch/VideoPatchApplication;->onOriginalTapFocusRequested(Ljava/lang/Object;)V\\n"
           if "return-void" in body:
-              body=re.sub(r"(?m)^(\\s*return-void\\s*)$", lambda m: hook+m.group(1), body)
+              body=re.sub(r"(?m)^(\s*return-void\s*)$", lambda m: hook+m.group(1), body)
           else:
-              body=body.rstrip()+"\\n"+hook
+              body=body.rstrip()+"\n"+hook
           s=s[:match.end()]+body+s[end:]
           p.write_text(s)
           print("Connected original tap-focus regions to a one-shot AF trigger in the active video session.")
