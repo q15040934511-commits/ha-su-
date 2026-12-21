@@ -406,7 +406,6 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(activity, 15), dp(activity, 13), dp(activity, 15), dp(activity, 13))
-            background = rounded(0xFF18181B.toInt(), dp(activity, 16), 0x24FFFFFF)
         }
         val title = TextView(activity).apply {
             text = "拍摄模式"
@@ -437,7 +436,6 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(activity, 15), dp(activity, 13), dp(activity, 15), dp(activity, 13))
-            background = rounded(0xFF18181B.toInt(), dp(activity, 16), 0x24FFFFFF)
         }
         val title = TextView(activity).apply {
             text = "录像规格"
