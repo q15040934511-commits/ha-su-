@@ -360,12 +360,13 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         fun refresh() {
             val enabled = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getBoolean(KEY_INSTANT_CAPTURE, false)
+            val theme = selectedTheme(activity)
             toggle.text = if (enabled) "显影瞬间捕获：开启" else "显影瞬间捕获：关闭"
-            toggle.setTextColor(if (enabled) Color.WHITE else 0xFFC4C4CA.toInt())
+            toggle.setTextColor(if (enabled) theme.primaryText else theme.secondaryText)
             toggle.background = rounded(
-                if (enabled) ORANGE else 0xFF29292E.toInt(),
+                if (enabled) theme.accent else if (theme.dark) 0xFF24272B.toInt() else 0xE2FFFFFF.toInt(),
                 dp(activity, 11),
-                0x30FFFFFF
+                theme.edgeColor
             )
         }
         toggle.setOnClickListener {
@@ -483,10 +484,13 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
     }
 
     private fun refreshEisText(view: TextView, enabled: Boolean) {
+        val theme = selectedTheme(view.context as Activity)
         view.text = if (enabled) "电子防抖 EIS：开启（设备支持时生效）" else "电子防抖 EIS：关闭"
-        view.setTextColor(if (enabled) Color.WHITE else 0xFFC4C4CA.toInt())
-        view.background = rounded(if (enabled) 0xFF3A3027.toInt() else 0xFF29292E.toInt(),
-            dp(view.context, 10), 0x30FFFFFF)
+        view.setTextColor(if (enabled) theme.primaryText else theme.secondaryText)
+        view.background = rounded(
+            if (enabled) theme.accent else if (theme.dark) 0xFF24272B.toInt() else 0xE2FFFFFF.toInt(),
+            dp(view.context, 10), theme.edgeColor
+        )
     }
 
     /**
@@ -1114,17 +1118,20 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
     private fun collectThemePanelRoots(activity: Activity): Set<ViewGroup> {
         val result = LinkedHashSet<ViewGroup>()
         val accepted = listOf("settings", "palette", "editpanel", "drawer", "editorpanel")
-        var type: Class<*>? = activity.javaClass
-        while (type != null) {
-            type.declaredFields.forEach { field ->
-                if (accepted.any { field.name.lowercase(Locale.ROOT).contains(it) }) {
-                    try {
-                        field.isAccessible = true
-                        (field.get(activity) as? ViewGroup)?.let { result.add(it) }
-                    } catch (_: Throwable) {}
+        val owners = listOfNotNull(activity, readField(activity, "ui"))
+        owners.forEach { owner ->
+            var type: Class<*>? = owner.javaClass
+            while (type != null) {
+                type.declaredFields.forEach { field ->
+                    if (accepted.any { field.name.lowercase(Locale.ROOT).contains(it) }) {
+                        try {
+                            field.isAccessible = true
+                            (field.get(owner) as? ViewGroup)?.let { result.add(it) }
+                        } catch (_: Throwable) {}
+                    }
                 }
+                type = type.superclass
             }
-            type = type.superclass
         }
         val decor = activity.window?.decorView
         if (decor != null) {
@@ -1149,8 +1156,18 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
 
     private fun stylePanelText(root: View, theme: CameraThemePolicy) {
         if (root is TextView) {
-            val isHint = root.textSize <= 12.5f
+            val density = root.resources.displayMetrics.scaledDensity.coerceAtLeast(1f)
+            val isHint = root.textSize / density <= 12.5f
             root.setTextColor(if (isHint) theme.secondaryText else theme.primaryText)
+            val label = root.text?.toString()?.trim().orEmpty()
+            if (label == "完成" || label == "Done") {
+                root.background = rounded(theme.accent, dp(root.context, 18), theme.edgeColor)
+            } else if (label == "Original") {
+                root.background = rounded(
+                    if (theme.dark) 0xA826292D.toInt() else 0xB8FFFFFF.toInt(),
+                    dp(root.context, 14), theme.edgeColor
+                )
+            }
         }
         if (root is ViewGroup) {
             for (index in 0 until root.childCount) stylePanelText(root.getChildAt(index), theme)
@@ -1162,11 +1179,17 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             val name = view.javaClass.name.lowercase(Locale.ROOT)
             val tag = view.tag?.toString()?.lowercase(Locale.ROOT).orEmpty()
             val description = view.contentDescription?.toString()?.lowercase(Locale.ROOT).orEmpty()
+            val resourceName = if (view.id != View.NO_ID) {
+                runCatching { view.resources.getResourceEntryName(view.id).lowercase(Locale.ROOT) }.getOrDefault("")
+            } else ""
             !name.startsWith("android.") && (
                 name.contains("frameoverlay") || name.contains("viewfinderframe") ||
                     name.contains("focusframe") || name.contains("cornerbracket") ||
-                    name.contains("cameraoutline") || tag.contains("frame-overlay") ||
-                    tag.contains("viewfinder-border") || description.contains("viewfinder frame")
+                    name.contains("cameraoutline") || name.endsWith("frameview") ||
+                    name.contains("reticle") || name.contains("bracket") ||
+                    tag.contains("frame-overlay") || tag.contains("viewfinder-border") ||
+                    description.contains("viewfinder frame") || resourceName.contains("frame") ||
+                    resourceName.contains("corner") || resourceName.contains("viewfinder")
             )
         }
         decorations.forEach { view ->
