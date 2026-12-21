@@ -214,7 +214,7 @@ Haze 是 Compose Multiplatform/Jetpack Compose 的 Blur/Glass 框架，采用显
 - 官方 README 明确 TextureView 仅 API31+ 支持模糊，SurfaceView-based 内容无法模糊。API31+ 使用系统 RenderEffect/RenderNode 路径；API29–30 使用 OpenGL；更旧路径使用 RenderScript。
 - 与当前 ViewGroup + TextureView 最接近，因此作为第一原型候选；尚未验证当前相机 TextureView 的具体合成输出能否完整采到，不得称为已集成/已兼容。
 
-### Haze 2.2.0
+### Haze 2.2.0（历史研究快照，已不是最新版本）
 - 仓库：https://github.com/chrisbanes/haze
 - Release 2.2.0，发布于 2026-12-02；Compose Multiplatform / Jetpack Compose。
 - Haze 2 提供 source-backed Blur 与 refraction-driven Glass 两个效果家族；Blur Materials 预设有 ultraThin、thin、regular、thick、ultraThick 五档。
@@ -232,3 +232,21 @@ Haze 是 Compose Multiplatform/Jetpack Compose 的 Blur/Glass 框架，采用显
 - Haze 五档 Blur Material、Backdrop 的效果机制、Telegram 的四类 capture output 都是不同概念，不能冒充用户要求的“三种面板形态”。
 - 当前仅把基础磨砂、自适应磨砂、精细边缘磨砂作为研究候选；它们不是用户已确认的名称。
 - 本轮没有集成 BlurView/Haze/Backdrop，也没有修改主题运行代码。
+
+## 14. 外部项目版本校准（2026-12-21）
+
+此前文档主要按 Haze 2.2.0 记录，但它已不是当前最新版本。Haze 官方 CHANGELOG 记录 **2.3.0 于 2026-12-16 发布**。2.3.0 调整了 Android 最低 API 与编译环境要求，并改进 Progressive Blur、多层 Glass 的性能实现。官方记录：https://github.com/chrisbanes/haze/blob/main/CHANGELOG.md
+
+当前工程适配结论：
+- `video-patch/patch` 使用 `compileSdk = 34`、`minSdk = 29`，原相机 UI 是 ViewGroup + TextureView。
+- Haze 2.3.0 属于 Compose/Compose Multiplatform 效果体系，并要求更新的 compile SDK / Compose 版本；不能直接当作现有 View 面板的即插即用依赖。Haze 继续作为源码和材质设计参考。
+- Backdrop 2.0.2 同样是 Compose Multiplatform/AGSL 路线，适合借鉴背景采样、环境亮度映射、Blur/Tint/Lens 分层，不应直接套用强折射默认风格。
+- BlurView 4.0.0 是现有 View 架构中最值得先做兼容性基线的候选，但其官方 README 明确说明 TextureView 模糊只在 API 31+ 可用；本项目 minSdk 29，因此 API 29–30 必须设计降级方案。它只是第一轮可行性候选，不是最终材质定案。
+- Telegram Android 的 GlassEngine / CaptureSource 作为区域采集、缓存和失效管理参考；真正难点仍是可靠、低延迟地取得相机 TextureView 背景，而不是给面板加一个半透明白色 Drawable。
+
+版本链接：
+- Haze 2.3.0：https://github.com/chrisbanes/haze/blob/main/CHANGELOG.md
+- BlurView 4.0.0：https://github.com/Dimezis/BlurView/releases
+- Backdrop 2.0.2：https://github.com/Kyant0/AndroidLiquidGlass/releases/tag/2.0.2
+
+“三种面板形态”的具体名称仍然没有从用户自己的研究库或截图中确认。本文中的基础磨砂、自适应磨砂、精细边缘磨砂均为待比较候选，不是已确认的用户命名。
