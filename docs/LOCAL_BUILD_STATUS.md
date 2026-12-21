@@ -101,3 +101,11 @@
 - 原版基础 APK（已有 checksum 校验值）。
 
 一旦这些工具和基础 APK 在本地可见，就能直接运行仓库的 build 命令和 Smali/D8/签名步骤，不需要把任务交给 Actions。
+
+
+## 后续主题修订补充
+
+- 低分辨率图像 blur 移到单线程后台执行。
+- 应用主题时读取 MainActivity 与 CameraLayout 内字段，收集 View 类型的原生面板。
+- 相机主界面底色和设置容器跟随黑/白主题；原 FrameOverlayView 可被无框主题隐藏。
+- 设置主题强调色用主题中性 accent。
