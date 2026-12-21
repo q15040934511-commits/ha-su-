@@ -1,5 +1,7 @@
 package com.xpanmode.app.patch
 
+import com.xpanmode.app.prototype.CameraThemePolicy
+
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -207,10 +209,10 @@ private class AdaptiveFrostedPanelDrawable(
                     ((intersection.bottom - textureLocation[1]) * sy).toInt().coerceIn(1, bitmap.height)
                 )
                 val destination = RectF(
-                    bounds.left + intersection.left - targetLocation[0],
-                    bounds.top + intersection.top - targetLocation[1],
-                    bounds.left + intersection.right - targetLocation[0],
-                    bounds.top + intersection.bottom - targetLocation[1]
+                    bounds.left.toFloat() + (intersection.left - targetLocation[0]).toFloat(),
+                    bounds.top.toFloat() + (intersection.top - targetLocation[1]).toFloat(),
+                    bounds.left.toFloat() + (intersection.right - targetLocation[0]).toFloat(),
+                    bounds.top.toFloat() + (intersection.bottom - targetLocation[1]).toFloat()
                 )
                 val save = canvas.save()
                 canvas.clipRect(rect)
