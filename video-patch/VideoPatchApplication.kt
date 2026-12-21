@@ -1094,9 +1094,15 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         if (changed) appliedThemeKey = theme.key
         val roots = collectThemePanelRoots(activity)
         roots.forEach { panel ->
-            if (changed) glassSampler.attach(panel, theme, dp(activity, 18).toFloat())
+            // attach() is idempotent for an unchanged theme, and also catches panels
+            // that are lazily attached after the Activity has resumed.
+            glassSampler.attach(panel, theme, dp(activity, 18).toFloat())
             stylePanelText(panel, theme)
         }
+        val cameraLayout = readField(activity, "ui") as? View
+        cameraLayout?.setBackgroundColor(
+            if (theme.dark) 0xFF101215.toInt() else 0xFFE8EBEE.toInt()
+        )
         val settings = readField(activity, "settings") as? ViewGroup
         val decor = activity.window?.decorView
         if (theme.borderless) {
@@ -1117,8 +1123,8 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         refreshThemeSelector(activity)
     }
 
-    private fun collectThemePanelRoots(activity: Activity): Set<ViewGroup> {
-        val result = LinkedHashSet<ViewGroup>()
+    private fun collectThemePanelRoots(activity: Activity): Set<View> {
+        val result = LinkedHashSet<View>()
         val accepted = listOf("settings", "palette", "editpanel", "drawer", "editorpanel")
         val owners = listOfNotNull(activity, readField(activity, "ui"))
         owners.forEach { owner ->
@@ -1128,7 +1134,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                     if (accepted.any { field.name.lowercase(Locale.ROOT).contains(it) }) {
                         try {
                             field.isAccessible = true
-                            (field.get(owner) as? ViewGroup)?.let { result.add(it) }
+                            (field.get(owner) as? View)?.let { result.add(it) }
                         } catch (_: Throwable) {}
                     }
                 }
@@ -1141,7 +1147,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                 val name = view.javaClass.simpleName.lowercase(Locale.ROOT)
                 name.contains("palettepanel") || name.contains("editpanel") ||
                     name.contains("drawerpanel") || name.contains("editorpanel")
-            }.filterIsInstance<ViewGroup>().forEach { result.add(it) }
+            }.forEach { result.add(it) }
         }
         return result
     }
@@ -1164,6 +1170,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             val label = root.text?.toString()?.trim().orEmpty()
             if (label == "完成" || label == "Done") {
                 root.background = rounded(theme.accent, dp(root.context, 18), theme.edgeColor)
+                root.setTextColor(theme.primaryText)
             } else if (label == "Original") {
                 root.background = rounded(
                     if (theme.dark) 0xA826292D.toInt() else 0xB8FFFFFF.toInt(),
