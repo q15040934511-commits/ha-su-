@@ -199,3 +199,21 @@ https://github.com/q15040934511-commits/Adaptive-Frosted-Glass
 - 没有显式恢复原始 TextureView buffer size。
 - 没有完成四套毛玻璃主题或主题设置入口。
 - 没有真正启动三个独立子代理。
+
+
+## 8. 2026-12-21 后续代码落地补充
+
+本节记录本轮从缺口清单实际落地的代码，不将 CI 未完成的项目提前标记为构建成功：
+
+| 修改 | 文件 | 代码作用 |
+|---|---|---|
+| 录像单次触屏对焦 | `CameraVideoSession.kt`、`VideoRecordingController.kt`、Smali build hook | 利用原 `focusAt()` 更新的 AF/AE 区域，向当前录像 Session 发一次 AF_TRIGGER_START |
+| 闪光状态读取 | `CameraVideoSession.kt`、`VideoRecordingController.kt` | 从 CaptureResult 读取 FLASH_STATE 并转发到补丁层日志 |
+| 双输出能力探测 | `VideoRecordingController.kt`、`CameraSessionSupportProbe.kt`、build DEX copy list | Encoder Surface 准备后调用 isSessionConfigurationSupported |
+| MP4 最终文件重读 | `VideoFileVerifier.kt`、`VideoRecordingController.kt` | muxer stop 后以 MediaExtractor 独立读取视频轨道 PTS、样本数、尺寸与平均帧率 |
+| 预览尺寸恢复 | `VideoPatchApplication.kt` | 录制前缓存原 CameraController.previewSize，照片相机会话恢复前重设 SurfaceTexture buffer |
+| 四主题运行时 | `CameraThemePolicy.kt`、`AdaptiveFrostedPanelDrawable.kt`、`VideoPatchApplication.kt` | 四主题选择、共享 TextureView 动态采样、模糊、Tint、设置与可识别右侧面板换肤 |
+| 触控动画 | `VideoPatchApplication.kt` | 分段选择器使用阻尼弹性 settle 曲线，允许连续中断 |
+| LUT | `docs/LUT_CURATED_CATALOG.md` | 实际可下载 `.cube` 资源与适用主题清单 |
+
+最新构建请查看 GitHub Actions 分支历史；若有编译失败，应先按 job log 修复再发布。旧版发行版的删除由 `publish-camera-replacement.yml` 在新 APK 成功生成并校验后执行。
