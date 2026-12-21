@@ -83,3 +83,9 @@
 - [毛玻璃主题规范与库兼容性更新](docs/THEME_AND_GLASS_DESIGN_SPEC.md)
 - [新对话接手说明](docs/SESSION_HANDOFF.md)
 
+
+
+## LUT 精选与相机导入
+
+- [星空、夜景、自然风光 LUT 下载清单](docs/LUT_CURATED_CATALOG.md)
+- 原相机 LUT 面板仍使用原生的 `+添加 LUT` 导入流程；下载后选择单个 `.cube` 文件即可。
