@@ -204,7 +204,7 @@ jobs:
           if end < 0:
               raise SystemExit("Could not locate end of CameraController.focusAt()")
           body=s[match.end():end]
-          hook="    invoke-static {p0}, Lcom/xpanmode/app/patch/VideoPatchApplication;->onOriginalTapFocusRequested(Ljava/lang/Object;)V\\n"
+          hook="    invoke-static {p0}, Lcom/xpanmode/app/patch/VideoPatchApplication;->onOriginalTapFocusRequested(Ljava/lang/Object;)V\n"
           if "return-void" in body:
               body=re.sub(r"(?m)^(\s*return-void\s*)$", lambda m: hook+m.group(1), body)
           else:
