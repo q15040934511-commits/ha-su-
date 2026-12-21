@@ -52,6 +52,7 @@ class CameraVideoSession(
         fun onStats(stats: CameraPreviewFpsMonitor.Stats)
         fun onFrameFailure(reason: Int) {}
         fun onStabilizationState(enabled: Boolean?) {}
+        fun onFlashState(state: Int?) {}
         fun onError(message: String, cause: Throwable? = null)
     }
 
@@ -73,6 +74,7 @@ class CameraVideoSession(
     private var configurationPending = false
     private var isStopping = false
     private var lastReportedStabilization: Boolean? = null
+    private var lastReportedFlashState: Int? = null
 
     private val eisSupported: Boolean
         get() = characteristics.get(
@@ -207,7 +209,7 @@ class CameraVideoSession(
         if (changed) config.setSessionParameters(builder.build())
     }
 
-    private fun buildRecordingRequest(): CaptureRequest.Builder {
+    private fun buildRecordingRequest(preferContinuousVideoAf: Boolean = true): CaptureRequest.Builder {
         val builder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
         builder.addTarget(previewSurface)
         builder.addTarget(encoderSurface)
@@ -246,7 +248,7 @@ class CameraVideoSession(
         )
 
         if (originalCameraController != null && !highSpeed) {
-            applyOriginalCameraControllerState(builder)
+            applyOriginalCameraControllerState(builder, preferContinuousVideoAf)
         } else {
             val afModes = characteristics.get(
                 CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES
@@ -267,7 +269,10 @@ class CameraVideoSession(
      * Reuses the exact camera-state mapping already implemented by Hassle Kam 6.2.
      * Invoked on cameraHandler, matching the original CameraController threading model.
      */
-    private fun applyOriginalCameraControllerState(builder: CaptureRequest.Builder) {
+    private fun applyOriginalCameraControllerState(
+        builder: CaptureRequest.Builder,
+        preferContinuousVideoAf: Boolean
+    ) {
         val controller = originalCameraController ?: return
         try {
             val builderClass = CaptureRequest.Builder::class.java
@@ -293,7 +298,8 @@ class CameraVideoSession(
             val currentAfMode = builder.get(CaptureRequest.CONTROL_AF_MODE)
             val afModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
                 ?: IntArray(0)
-            if (currentAfMode != CameraMetadata.CONTROL_AF_MODE_OFF &&
+            if (preferContinuousVideoAf &&
+                currentAfMode != CameraMetadata.CONTROL_AF_MODE_OFF &&
                 afModes.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
             ) {
                 builder.set(
@@ -306,6 +312,54 @@ class CameraVideoSession(
                 "Unable to mirror the original Hassle Kam controls into the video request.",
                 t.cause ?: t
             )
+        }
+    }
+
+    /**
+     * Replays the original UI's most recent AF/AE regions with a one-shot
+     * AF_TRIGGER_START against the active video outputs. The original focusAt()
+     * has already queued its state update on cameraHandler before this hook runs.
+     */
+    fun triggerOriginalTapFocus() {
+        cameraHandler.post {
+            if (highSpeed || originalCameraController == null || isStopping || startGate.isClosing()) {
+                return@post
+            }
+            val session = captureSession ?: return@post
+            if (!repeatingStarted) return@post
+            try {
+                val modes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+                    ?: IntArray(0)
+                if (!modes.contains(CameraMetadata.CONTROL_AF_MODE_AUTO)) return@post
+                val builder = buildRecordingRequest(preferContinuousVideoAf = false)
+                val current = builder.get(CaptureRequest.CONTROL_AF_MODE)
+                if (current == CameraMetadata.CONTROL_AF_MODE_OFF) return@post
+                builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
+                builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
+                session.capture(builder.build(), object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        result: TotalCaptureResult
+                    ) {
+                        cameraHandler.post {
+                            if (!isStopping && !startGate.isClosing()) {
+                                runCatching {
+                                    val idle = buildRecordingRequest()
+                                    idle.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_IDLE)
+                                    this@CameraVideoSession.captureSession?.setRepeatingRequest(
+                                        idle.build(), captureCallback, cameraHandler
+                                    )
+                                }.onFailure {
+                                    dispatchError(listener, "Unable to restore the repeating video focus request.", it)
+                                }
+                            }
+                        }
+                    }
+                }, cameraHandler)
+            } catch (t: Throwable) {
+                dispatchError(listener, "Unable to trigger tap-to-focus during recording.", t)
+            }
         }
     }
 
@@ -378,6 +432,12 @@ class CameraVideoSession(
                 listener?.let { target ->
                     callbackExecutor.execute { target.onStabilizationState(actualEis) }
                 }
+            }
+            val flashState = result.get(CaptureResult.FLASH_STATE)
+            if (flashState != lastReportedFlashState) {
+                lastReportedFlashState = flashState
+                val target = listener
+                if (target != null) callbackExecutor.execute { target.onFlashState(flashState) }
             }
             fpsMonitor.onCaptureResult(result)?.let { stats ->
                 val target = listener ?: return
