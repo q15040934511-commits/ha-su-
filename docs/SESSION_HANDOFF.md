@@ -139,7 +139,7 @@ Purpose: validation workflow and accurate build notes.
 关键纠正：
 - 原版 APK 最新构建 run `50646931941` 成功；job log 记录的 APK SHA-256 是 `fee5321dea751ce627deccd86e29225a478763f1054509b2e184375885c5c684`。旧记录中的 `fee5321ed8d...` 是抄写错误。
 - Actions Artifact digest `2c0d7431...` 是 ZIP 包摘要，不是 APK 摘要。Artifact ID `17374312028`，页面：https://github.com/q15040934511-commits/ha-su-/actions/runs/50646931941/artifacts/17374312028
-- run `50646931941` 的构建 head 是 `c8011fb...`，当前 branch HEAD 是 `f22c7f7...`。后续提交为文档更新；核心录像源码文件 blob SHA 与构建提交相同，所以运行时代码一致。
+- run `50646931941` 的构建 head 是 `c8011fb...`，当前 branch HEAD 是 `b80d29ec361632b7bd58d514504a9b39696a736a`。后续提交为文档更新；核心录像源码文件 blob SHA 与构建提交相同，所以运行时代码一致。
 - 录像 request 已桥接 zoom、EV、手动曝光/ISO、MF、WB 和 Torch 映射；触屏 AF_TRIGGER_START、Torch CaptureResult 回读、SessionConfiguration 双输出探测、SurfaceTexture 原 buffer size 恢复、MediaExtractor 最终文件核验仍未完成。
 - 1080p60 和 4K30 仅代表经过静态能力筛选后的请求档位，仍然没有用户手机实测；4K30 若采用 `[15,30]` 等范围，不保证实际固定 30fps。
 - 主题任务仍未进入运行 UI：四套主题、两个实时毛玻璃面板、设置主题入口、移除橙色、开关滑块弹性动效均未实现。
