@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: hasslekam-62-video-build
+  cancel-in-progress: true
+
 jobs:
   build-original-apk:
     runs-on: ubuntu-latest
@@ -64,7 +68,18 @@ jobs:
           for f in AacAudioCapture.kt AacTimestampPolicy.kt CameraFpsPolicy.kt CameraPreviewFpsMonitor.kt CameraSessionStartGate.kt CameraSessionSupportProbe.kt CameraThemePolicy.kt CameraVideoSession.kt VideoControlPolicy.kt VideoEncoderCapabilities.kt VideoFileVerifier.kt VideoMediaStorePublisher.kt VideoRecorder.kt VideoRecordingController.kt; do
             cp "prototype/$f" video-patch/patch/src/main/java/com/xpanmode/app/prototype/
           done
-          gradle -p video-patch :patch:assembleRelease --no-daemon
+          BUILD_OK=0
+          for attempt in 1 2 3; do
+            if gradle -p video-patch :patch:assembleRelease --no-daemon --max-workers=2; then
+              BUILD_OK=1
+              break
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Gradle dependency/build attempt $attempt failed; retrying after a short pause."
+              sleep 25
+            fi
+          done
+          test "$BUILD_OK" -eq 1
           CLASSES_JAR=$(find video-patch/patch/build/intermediates/aar_main_jar/release -name classes.jar | head -1)
           test -n "$CLASSES_JAR"
           KOTLIN_STDLIB=$(find "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/1.9.24" -name '*.jar' | head -1)
