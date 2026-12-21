@@ -60,7 +60,8 @@ jobs:
           mkdir -p video-patch/patch/src/main/java/com/xpanmode/app/patch
           mkdir -p video-patch/patch/src/main/java/com/xpanmode/app/prototype
           cp video-patch/VideoPatchApplication.kt video-patch/patch/src/main/java/com/xpanmode/app/patch/
-          for f in AacAudioCapture.kt AacTimestampPolicy.kt CameraFpsPolicy.kt CameraPreviewFpsMonitor.kt CameraSessionStartGate.kt CameraVideoSession.kt VideoControlPolicy.kt VideoEncoderCapabilities.kt VideoMediaStorePublisher.kt VideoRecorder.kt VideoRecordingController.kt; do
+          cp video-patch/AdaptiveFrostedPanelDrawable.kt video-patch/patch/src/main/java/com/xpanmode/app/patch/
+          for f in AacAudioCapture.kt AacTimestampPolicy.kt CameraFpsPolicy.kt CameraPreviewFpsMonitor.kt CameraSessionStartGate.kt CameraSessionSupportProbe.kt CameraThemePolicy.kt CameraVideoSession.kt VideoControlPolicy.kt VideoEncoderCapabilities.kt VideoFileVerifier.kt VideoMediaStorePublisher.kt VideoRecorder.kt VideoRecordingController.kt; do
             cp "prototype/$f" video-patch/patch/src/main/java/com/xpanmode/app/prototype/
           done
           gradle -p video-patch :patch:assembleRelease --no-daemon
@@ -188,6 +189,30 @@ jobs:
           p.write_text(s)
           print("Connected original CameraController state changes to the active video repeating request.")
           PY
+          python3 - "$CAMERA_CONTROLLER" <<'PY'
+          import re,sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          s=p.read_text()
+          marker="VideoPatchApplication;->onOriginalTapFocusRequested"
+          if marker in s:
+              raise SystemExit("Tap-focus bridge hook already exists")
+          match=re.search(r"(?m)^\\.method [^\\n]*\\bfocusAt\\(FFFZ\\)V\\n", s)
+          if not match:
+              raise SystemExit("Could not locate CameraController.focusAt(FFFZ)V")
+          end=s.find(".end method", match.end())
+          if end < 0:
+              raise SystemExit("Could not locate end of CameraController.focusAt()")
+          body=s[match.end():end]
+          hook="    invoke-static {p0}, Lcom/xpanmode/app/patch/VideoPatchApplication;->onOriginalTapFocusRequested(Ljava/lang/Object;)V\\n"
+          if "return-void" in body:
+              body=re.sub(r"(?m)^(\\s*return-void\\s*)$", lambda m: hook+m.group(1), body)
+          else:
+              body=body.rstrip()+"\\n"+hook
+          s=s[:match.end()]+body+s[end:]
+          p.write_text(s)
+          print("Connected original tap-focus regions to a one-shot AF trigger in the active video session.")
+          PY
           apktool b /tmp/hk62/decoded -o /tmp/hk62/unsigned.apk
           cp /tmp/hk62/dex/classes.dex /tmp/classes4.dex
           (cd /tmp && zip -q /tmp/hk62/unsigned.apk classes4.dex)
@@ -217,6 +242,11 @@ jobs:
           - 录像闪光灯规则：原模式 0（OFF）和 1（PHOTO AUTO/单次 pulse）都映射到视频 OFF；只有原模式 2 且设备声明有闪光灯时映射到 FLASH_MODE_TORCH。
           - 编码器实际写入 MP4 的视频样本数量、首末 PTS、平均有效 FPS、P50/P95 间隔和大间隔计数会独立统计；录制结束提示分别显示 Camera2 SENSOR_TIMESTAMP 帧率与 MP4 编码帧率。
           - 新增 EIS 开关。普通录像会话在设备公开支持时于 Session 参数与录像请求中开启 EIS，并读取 CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE 验证；EIS 的实际防抖画面效果仍需真机验证。
+          - 录像控制：复用原 CameraController 的 zoom、EV、手动曝光/ISO、MF、WB 和 AF/AE 区域；focusAt 另有 Smali 入口，将区域状态提交后在视频 Session 触发一次 AF_TRIGGER_START。
+          - 录像闪光灯：OFF 与 PHOTO AUTO/pulse 对应视频 OFF；Torch 对应 FLASH_MODE_TORCH；CaptureResult.FLASH_STATE 单独记录状态。
+          - 录像能力：编码器准备完成后，调用 CameraDevice.isSessionConfigurationSupported 检查预览 Surface + 编码器 Surface 组合。
+          - 文件校验：完成 muxer 后用 MediaExtractor 重新读取 MP4 视频轨道，统计样本数、首末 PTS、尺寸和平均 FPS。
+          - 主题系统：四种主题（黑色繁复、白色繁复、极简黑色、无框）在设置中切换；右侧面板与新增设置卡使用共享 TextureView 背景采样、降采样漫射和中性 Tint。
           - 新增“显影瞬间捕获”设置：在原版 takePhoto() 应用 XpanFilter 反相 ColorFilter 后捕获 frozenBmp 的同一帧，PhotoProcessor 创建原照片 Uri 后覆盖该 Uri，因此相册只有一张瞬间图；替换失败则尝试恢复普通原片。
           - 桌面显示名称为 Hassle Kam（删除末尾 CN，不增加测试版后缀）。
           - 录像准备/录制/停止状态显示在原快门按钮中央，不再添加顶部 REC 悬浮框或成功提示 Toast。
