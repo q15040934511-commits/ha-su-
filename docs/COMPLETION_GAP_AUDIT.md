@@ -17,7 +17,7 @@
 
 ### 1.1 当前分支与最新构建关系
 
-- 当前分支 HEAD：`f22c7f703b17fbbf2da2e1288006ff08c056e090`。
+- 本次审计开始时分支 HEAD：`f22c7f703b17fbbf2da2e1288006ff08c056e090`；完成本轮纯文档审计提交后，当前分支 HEAD：`b80d29ec361632b7bd58d514504a9b39696a736a`。
 - 最新原版 APK 构建：GitHub Actions run `50646931941`，该 run 的 head commit 是 `c8011fb7106fd78f8cd1496030cb5c1c38b577ff`。
 - 两者并不完全是同一个 Git commit；不过检查了 `VideoPatchApplication.kt`、`CameraVideoSession.kt`、`VideoRecordingController.kt`、`VideoRecorder.kt`、`CameraFpsPolicy.kt`、`VideoControlPolicy.kt`、`VideoEncoderCapabilities.kt`、`CameraPreviewFpsMonitor.kt`、`AacAudioCapture.kt`、`AacTimestampPolicy.kt` 和 `VideoMediaStorePublisher.kt` 的 blob SHA，构建提交与当前分支 HEAD 的对应源码完全相同。HEAD 后续提交是文档更新，因此最新 APK 对应当前分支的同一套运行时代码。
 - Run `50646931941` 的 `build-original-apk` job 及其所有步骤均为 success：基础 APK SHA 校验、helper DEX 编译、原 APK Smali 注入、APK 重打包、签名验证、ZIP 完整性和 Artifact 上传。
