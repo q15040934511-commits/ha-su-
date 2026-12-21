@@ -18,6 +18,8 @@ import android.view.TextureView
 import android.view.View
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
 
@@ -31,6 +33,11 @@ class FrostedBackdropSampler {
     private var textureRef: WeakReference<TextureView>? = null
     private var frame: Bitmap? = null
     private val attached = WeakHashMap<View, AdaptiveFrostedPanelDrawable>()
+    private val blurWorker = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "hk62-frosted-blur").apply { isDaemon = true }
+    }
+    private val processing = AtomicBoolean(false)
+    @Volatile private var generation = 0
     private var running = false
 
     private val sampleTask = object : Runnable {
@@ -44,12 +51,33 @@ class FrostedBackdropSampler {
                         .toInt().coerceAtLeast(48)
                     val raw = texture.getBitmap(targetWidth, targetHeight)
                     if (raw != null) {
-                        val blurred = boxBlur(raw, 4)
-                        raw.recycle()
-                        val previous = frame
-                        frame = blurred
-                        if (previous != null && previous !== blurred && !previous.isRecycled) previous.recycle()
-                        attached.values.forEach { it.invalidateSelf() }
+                        if (processing.compareAndSet(false, true)) {
+                            val token = generation
+                            blurWorker.execute {
+                                var blurred: Bitmap? = null
+                                try {
+                                    blurred = boxBlur(raw, 4)
+                                } catch (_: Throwable) {
+                                    // A failed blur leaves the previous frame in place.
+                                } finally {
+                                    if (!raw.isRecycled) raw.recycle()
+                                }
+                                main.post {
+                                    processing.set(false)
+                                    val result = blurred
+                                    if (result != null && running && generation == token) {
+                                        val previous = frame
+                                        frame = result
+                                        if (previous != null && previous !== result && !previous.isRecycled) previous.recycle()
+                                        attached.values.forEach { it.invalidateSelf() }
+                                    } else if (result != null && !result.isRecycled) {
+                                        result.recycle()
+                                    }
+                                }
+                            }
+                        } else if (!raw.isRecycled) {
+                            raw.recycle()
+                        }
                     }
                 } catch (_: Throwable) {
                     // TextureView may be between surface destruction/recreation.
@@ -62,6 +90,7 @@ class FrostedBackdropSampler {
     fun start(texture: TextureView?) {
         textureRef = texture?.let(::WeakReference)
         if (running) return
+        generation++
         running = true
         main.removeCallbacks(sampleTask)
         main.post(sampleTask)
@@ -73,6 +102,7 @@ class FrostedBackdropSampler {
 
     fun stop() {
         running = false
+        generation++
         main.removeCallbacks(sampleTask)
         textureRef = null
         attached.values.forEach { it.setFrame(null) }
