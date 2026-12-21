@@ -53,6 +53,7 @@ class VideoRecordingController(
         fun onStats(stats: CameraPreviewFpsMonitor.Stats)
         fun onFrameFailure(reason: Int) {}
         fun onStabilizationState(enabled: Boolean?) {}
+        fun onFlashState(state: Int?) {}
         fun onSaved(file: File)
         fun onError(message: String, cause: Throwable? = null)
     }
@@ -73,6 +74,10 @@ class VideoRecordingController(
 
     @Volatile
     var lastEncodedVideoStats: VideoRecorder.EncodedVideoStats? = null
+        private set
+
+    @Volatile
+    var lastFileVideoStats: VideoFileVerifier.Result? = null
         private set
 
     /**
@@ -101,6 +106,7 @@ class VideoRecordingController(
             outputFile = file
             cleanupStarted = false
             lastEncodedVideoStats = null
+            lastFileVideoStats = null
         }
         notifyState(State.PREPARING)
 
@@ -137,6 +143,20 @@ class VideoRecordingController(
                 if (rejectedBeforeSession) {
                     videoRecorder.abort()
                     return@execute
+                }
+
+                val sessionProbe = CameraSessionSupportProbe.check(
+                    cameraDevice = cameraDevice,
+                    characteristics = characteristics,
+                    surfaces = listOf(previewSurface, encoderSurface),
+                    fpsRange = fpsRange,
+                    physicalCameraId = physicalCameraId,
+                    template = CameraDevice.TEMPLATE_RECORD
+                )
+                if (sessionProbe.supported == false) {
+                    throw java.io.IOException(
+                        "Camera2 不支持当前预览 + 编码器输出组合：" + sessionProbe.message
+                    )
                 }
 
                 val videoSession = CameraVideoSession(
@@ -208,6 +228,11 @@ class VideoRecordingController(
                         callbackExecutor.execute { target.onStabilizationState(enabled) }
                     }
 
+                    override fun onFlashState(state: Int?) {
+                        val target = synchronized(lock) { listener } ?: return
+                        callbackExecutor.execute { target.onFlashState(state) }
+                    }
+
                     override fun onError(message: String, cause: Throwable?) {
                         fail(message, cause)
                     }
@@ -237,6 +262,14 @@ class VideoRecordingController(
         return true
     }
 
+    /** Replays the original tap-focus region on the active recording session. */
+    fun triggerOriginalTapFocus() {
+        val session = synchronized(lock) {
+            if (state == State.RECORDING) cameraSession else null
+        } ?: return
+        session.triggerOriginalTapFocus()
+    }
+
     /** Forward original UI control changes to the active recording Camera2 request. */
     fun updateOriginalControls() {
         val session = synchronized(lock) {
@@ -264,6 +297,11 @@ class VideoRecordingController(
                 try {
                     val saved = activeRecorder.stop()
                     lastEncodedVideoStats = activeRecorder.getEncodedVideoStats()
+                    lastFileVideoStats = try {
+                        VideoFileVerifier.inspect(saved)
+                    } catch (_: Throwable) {
+                        null
+                    }
                     session.close {
                         worker.execute {
                             try {
