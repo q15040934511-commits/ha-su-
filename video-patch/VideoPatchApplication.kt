@@ -76,7 +76,6 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         private const val PROFILE_TAG = "hk62.video.profile.card"
         private const val MOMENT_TAG = "hk62.photo.moment.card"
         private const val THEME_TAG = "hk62.camera.theme.card"
-        private const val ORANGE = 0xFFFF8A3D.toInt()
 
         @Volatile private var instance: VideoPatchApplication? = null
 
