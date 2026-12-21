@@ -1,88 +1,100 @@
-# 精选 LUT 下载与相机导入
+# LUT 精选下载清单
 
-> 本清单按实际素材用途挑选。软件的 LUT 面板已提供 `+添加 LUT`，下载并解压后选择单个 `.cube` 文件即可导入。
+> 更新日期：2026-12-21  
+> 目标：原相机 LUT 面板支持导入单个 `.cube` 文件。下载 ZIP 后先解压，再从 LUT 面板的“+添加 LUT”导入。
 
-## 星空、银河与极光
+## 星空、银河和极光
 
-### SparkleStock — Night Sky
+目前检索到的公开免费资源中，真正明确标注“专为天文摄影/银河原片制作”的高质量 .cube LUT 很少。多数所谓星空 LUT 实际是夜景或电影色调，不应冒充天文色彩校正。
 
-- 类型：10 个免费版本的 Lightroom 预设与 3D LUT（`.cube`）。
-- 适合：星空、银河、极光、夜空合成。
-- 视觉方向：增强夜空颜色和星体层次；强度需要按原片调整。
-- 下载页：https://www.photoshoptutorials.ws/downloads/night-sky-presets/
-- 页面列出免费版本包含 10 个 `.cube` LUT；下载包为 ZIP。该页面没有在本清单可见范围内明确完整再分发条款，因此只提供原始下载页，不把文件打包进本项目。
+建议优先用通用夜景/冷色调 LUT 作为创意风格，而不是天文校正：
+- DAEDAL Film & Mono、Travel & Documentary 可用于夜空周边景物、地景和星野照片的创意调色；它们是 Rec.709 视觉风格，不是星点增强算法。
+- Neon Night / Tungsten Night 适合城市灯光与夜景，通常不适用于银河本体的自然颜色还原。
 
-**特别说明：** LUT 只能改变现有像素的色彩和对比度，不能凭空生成星星、银河细节或恢复已经过曝/欠曝丢失的细节。夜空拍摄本身的曝光、对焦和降噪仍然决定素材上限。
+**重要：** LUT 只映射现有像素颜色，不会生成星星、恢复过曝细节或增强未记录下来的银河纹理。星空建议先把曝光、白平衡和降噪处理好，再低强度套用风格 LUT。
 
-## 城市夜景与霓虹
+## 城市夜景、霓虹灯和街拍
+
+### Kahon Studio — Free Neon Night v2
+- 格式：33-point `.cube`。
+- 输入：Rec.709 / sRGB；普通手机标准视频可用。
+- 风格：青色阴影、暖琥珀高光、较强色彩；v2 修正了 v1 高光红色容易剪切的问题。
+- 授权：个人和商业作品可用；不能转售或重新分发 LUT 文件。
+- 下载页：https://kahonstudio.itch.io/free-neon-night-lut
 
 ### Lutshelf — Neon Night
-
-- 类型：`.cube`，Rec.709 / phone 版本约 1 MB。
-- 适合：霓虹灯、夜市、夜间招牌、城市灯光。
-- 视觉方向：青色/洋红增强，阴影略偏紫；页面提供不同相机 Log 版本。
+- 格式：Rec.709 手机版 `.cube`，另提供 Sony S-Log3、Panasonic V-Log、Canon C-Log3、Fujifilm F-Log2 版本。
+- 风格：增强洋红/青色，蓝色向青色偏移，阴影偏深紫；对人脸色相有保护设计。
+- 适用：霓虹招牌、夜市、夜店、RGB 灯光。
+- 授权：免费用于个人和客户项目；无须注册。
 - 下载页：https://lutshelf.com/luts/neon-night/
-- 页面说明免费用于个人和客户项目，无需注册；原始文件不要二次售卖或重新上传。
-- 全套 ZIP：https://lutshelf.com/files/neon-night/neon-night_all.zip
 
 ### Lutshelf — Tungsten Night
-
-- 类型：`.cube`，Rec.709 / phone 版本约 1 MB。
-- 适合：夜间路灯、街道、汽车、暖色橱窗。
-- 视觉方向：把夜间阴影拉向冷蓝，同时尽量保留灯光的暖色。
+- 格式：Rec.709 手机版 `.cube`，同时提供多种 Log 输入版本。
+- 风格：冷蓝环境、暖色路灯和橱窗，适合夜间街道、汽车、城市灯光。
+- 注意：页面标出不同相机 Log 版本；素材是什么色彩空间，就选对应文件。
+- 授权：免费用于个人和客户项目；无须注册。
 - 下载页：https://lutshelf.com/luts/tungsten-night/
-- 页面说明免费用于个人和客户项目；Log 素材应使用对应相机版本。
- 
-## 日落、海岸、自然和日常风格
+
+### Lutshelf — Night City Pack
+- 内容：3 种夜景效果，合计 15 个不同输入配置文件；包括 Tungsten Night、Neon Night、Coastal Teal。
+- 适用：夜间路灯、霓虹、城市蓝调时刻。
+- 授权：免费用于个人和客户项目。
+- 页面：https://lutshelf.com/packs/night-city/
+
+## 日落、海岸、自然、人像和黑白
 
 ### Lightframes — Free Presets & LUTs Pack
+- 格式：8 种风格，每种提供 `.xmp` 和 `.cube`。
+- 授权：CC0-1.0，可使用、修改和分享，无须署名。
+- 风格：Coastal Mist（海岸雾气）、Golden Hour Glow（日落暖光）、Ink Stone（黑白）、Sage Garden（植物）、Rose Fade（柔和胶片）、Midnight City（城市夜景）、Ember Portrait（暖色人像）、Silver Rain（雨雪）。
+- 页面：https://www.lightframes.si/free-presets-luts
 
-- 类型：8 个原创风格，每个同时提供 XMP 和 33×33×33 的 `.cube`。
-- 许可：CC0-1.0，可使用、修改和分享，无需署名。
-- 推荐风格：Coastal Mist（海岸/雾天）、Golden Hour Glow（日落/暖光）、Sage Garden（植物/森林）、Midnight City（夜间城市）、Silver Rain（雨雪）。
-- 下载整包：https://www.lightframes.si/downloads/lightframes-free-presets-luts.zip
-- 说明页：https://www.lightframes.si/free-presets-luts
+### Clipabay — 16 Free LUTs
+- 格式：16 个 33-point `.cube`，ZIP 约 5 MB。
+- 授权：CC0。
+- 风格：Warm Film、Teal and Orange、Cool Morning、Golden Hour、Faded Matte、Forest Moody、Classic BW、Noir BW、Bleach Bypass、Night Blue、Neon Night、Soft Pastel、Sepia 等。
+- 输入：Rec.709；Log 素材先转换到 Rec.709。
+- 页面：https://clipabay.com/free-luts
+
+### DAEDAL — Film & Mono
+- 格式：10 个 33-point `.cube`，其中包括 8 种胶片灵感风格和 2 种黑白风格。
+- 授权：CC0-1.0。
+- 输入：Rec.709。
+- 页面：https://daedal.art/resources/film-and-mono-pack/
 
 ### DAEDAL — Travel & Documentary
+- 格式：33-point `.cube`。
+- 授权：CC0-1.0。
+- 输入：Rec.709。
+- 适用：旅行、城市、纪实、自然风光。
+- 页面：https://daedal.art/resources/travel-and-documentary-pack/
 
-- 类型：12 个自然风光、旅行、城市与纪实风格，`.cube`，33-point。
-- 许可：CC0-1.0。
-- 重要输入条件：该包明确针对 Rec.709 素材；Log 素材先转换到 Rec.709，再叠加这些 LUT。
-- 下载整包：https://github.com/luciansofronie/daedal-downloads/releases/download/packs-v1/DAEDAL_Travel_and_Documentary_Pack.zip
-- 说明页：https://daedal.art/resources/travel-and-documentary-pack/
+## 快速选择
 
-## 科幻、太空氛围和创意短片
+| 拍摄内容 | 推荐 LUT |
+|---|---|
+| 银河、星野、极光 | 先用正确曝光与白平衡；需要风格时试 DAEDAL Film & Mono 的低强度冷色/黑白风格 |
+| 霓虹夜市、招牌 | Kahon Studio Neon Night v2；Lutshelf Neon Night |
+| 暖色路灯、汽车夜景 | Lutshelf Tungsten Night |
+| 城市蓝调时刻 | Lutshelf Coastal Teal；Lightframes Midnight City |
+| 日落、海边 | Lightframes Golden Hour Glow、Coastal Mist |
+| 森林、植物 | Lightframes Sage Garden、Clipabay Forest Moody |
+| 人像 | Lightframes Ember Portrait；Clipabay Warm Film / Portra-like |
+| 黑白纪实 | DAEDAL Film & Mono；Clipabay Classic BW / Noir BW |
 
-### Cosmic Signal — Free Sci-Fi LUT Samples
+## 在原相机里导入
 
-- 类型：3 个免费样例 `.cube`，完整系列另有付费版本。
-- 适合：科幻短片、太空主题剪辑、冷色氛围和柔和光晕。
-- 输入条件：作者说明按 Rec.709 正常素材设计；Log 先转 Rec.709。
-- 下载页：https://chipscat.gumroad.com/l/cosmic-signal-luts-free
-- 作者允许个人和商业项目使用，但不允许重新分发 LUT 原文件。
+1. 进入原相机顶部的 LUT 面板。
+2. 点击“+添加 LUT”。
+3. 选择解压后的单个 `.cube` 文件。
+4. 先以较低强度查看，再逐步调整。
+5. 先处理曝光和白平衡，再叠加 LUT。
 
-## 导入方式
+## 色彩空间和画质注意事项
 
-1. 从上面的下载页下载单个 `.cube` 文件；如果下载的是 ZIP，先解压。
-2. 打开相机顶部的 **LUT**。
-3. 在右侧面板点击 **+ 添加 LUT**，选中解压后的 `.cube` 文件。
-4. 回到 LUT 列表选择该风格。先用低强度观察，再逐步增加。
-5. 拍摄时先把曝光和白平衡调整正确，再选择 LUT。
-
-## 使用选择建议
-
-| 拍摄内容 | 首选 | 备用 |
-|---|---|---|
-| 星空、银河、极光 | SparkleStock Night Sky | Cosmic Signal（偏科幻创意，不是自然星空校正） |
-| 霓虹夜市、招牌 | Lutshelf Neon Night | Lightframes Midnight City |
-| 夜间路灯、汽车 | Lutshelf Tungsten Night | DAEDAL 的城市纪实风格 |
-| 日落、暖色人像 | Lightframes Golden Hour Glow | Lutshelf Golden Hour Portrait |
-| 海岸、雾天 | Lightframes Coastal Mist | DAEDAL Travel & Documentary |
-| 森林、植物 | Lightframes Sage Garden | DAEDAL Travel & Documentary |
-
-## 兼容性提醒
-
-- `.cube` 只包含色彩映射，不会带入胶片颗粒、暗角、局部蒙版或 AI 修复。
-- Rec.709 LUT 用于普通手机标准视频较合适；不要把 Rec.709 LUT 直接套在未转换的 S-Log、V-Log、C-Log 或 HDR 素材上。
-- 同一 LUT 在不同镜头、白平衡和曝光下会有不同结果；强度不宜默认拉满。
-- FreeVisuals 的 Night Sky & Astro 页面虽然写有免费授权，但下载入口同时出现 Pro 解锁提示，本轮不将它作为首选，以免用户遇到付费墙。
+- Rec.709 LUT 适合普通手机标准视频与照片。
+- S-Log、V-Log、C-Log 等 Log 素材应先用相机厂商的 Log-to-Rec.709 转换，再使用创意 LUT。
+- 不要把 Rec.709 LUT 直接套在未转换的 Log/HDR 素材上。
+- LUT 不包含颗粒、暗角、局部蒙版或 AI 降噪，除非另有说明。
+- 第三方文件只链接原作者下载页，不把未明确授权重新分发的 LUT 文件打包进 APK。
