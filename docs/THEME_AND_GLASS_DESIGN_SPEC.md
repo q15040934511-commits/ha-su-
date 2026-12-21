@@ -250,3 +250,30 @@ Haze 是 Compose Multiplatform/Jetpack Compose 的 Blur/Glass 框架，采用显
 - Backdrop 2.0.2：https://github.com/Kyant0/AndroidLiquidGlass/releases/tag/2.0.2
 
 “三种面板形态”的具体名称仍然没有从用户自己的研究库或截图中确认。本文中的基础磨砂、自适应磨砂、精细边缘磨砂均为待比较候选，不是已确认的用户命名。
+
+
+## 15. 2026-12-21 主题运行时代码现状
+
+已新增四主题策略并接入原相机扩展：
+- 黑色繁复：暗色中性磨砂，低装饰。
+- 白色繁复：中性白磨砂，作为日间默认方向。
+- 极简黑色：深黑低装饰。
+- 无框：沿用当前中性磨砂参数，关闭可识别的 viewfinder/frame/corner 独立装饰 View。
+
+运行时新增一个共享 TextureView 背景采样器：320px 量级缩小、两轴 box blur、约 90ms 更新一次；所有面板共享同一张模糊快照，避免每个面板重复采样。Drawable 按 panel 与 TextureView 的屏幕坐标交集绘制背景采样，并叠加主题 Tint、sheen 和边缘。
+
+当前接入位置：
+- settings 根容器；
+- 原始 UI 类名/字段可识别的 PalettePanel / EditPanel / DrawerPanel；
+- 本项目新增的拍摄模式、录像规格、显影瞬间和主题卡片。
+
+**重要边界：** 如果某条取景框线是直接在 CameraLayout.onDraw(Canvas) 中绘制，而不是独立 View，本版基于 View/资源 ID 的识别不会自动消除那一段；需继续检查 CameraLayout 的实际 draw 路径并加专门开关。该项已作为后续代码审查重点。
+
+## 16. 主题验收基准
+
+- 四个主题键有 JVM 单元测试。
+- 面板背景必须是真实 TextureView 输入的动态漫射，不接受纯色白蒙版冒充。
+- 采样只对预览/面板重叠部分重采样；预览以外区域使用统一的中性磨砂底色。
+- 不能移动原始按钮、图标或触控区域。
+- 不改变 LUT、编辑面板、取景曝光尺和快门的原有布局关系。
+- 所有设置面板强调色改用主题中性调色，不再以橙色作为本次新增控件主强调色。
