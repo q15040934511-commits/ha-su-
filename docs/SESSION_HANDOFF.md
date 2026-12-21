@@ -146,3 +146,29 @@ Purpose: validation workflow and accurate build notes.
 - 三个独立子代理没有启动；目前只有三个内部审查视角。
 - 上次回复中的本地 sandbox APK 路径在本次运行环境不存在，后续不要继续引用。使用上方 GitHub Artifact 页面，或先重新下载/物化并验证文件。
 
+
+
+## 14. 2026-12-21 主题与录像运行时代码更新
+
+### 已接入源码
+- `video-patch/AdaptiveFrostedPanelDrawable.kt`：共享 TextureView 低分辨率背景采样、两轴 box blur、实时面板采样区域映射、中性 Tint、轻微 sheen 和边缘。
+- `prototype/CameraThemePolicy.kt`：固定四个主题键：`black_complex`、`white_complex`、`minimal_black`、`borderless`。
+- `video-patch/VideoPatchApplication.kt`：设置中增加四主题选择器；主题背景应用到 settings 根和已识别的 Palette/Edit/Drawer 根；日间系统默认白繁复、夜间默认黑繁复；设置卡片跟随主题；开关/分段选择器采用带轻微回弹的中断式 settle。
+- 无框主题会通过自定义 View 类名、资源 ID、tag 和 description 识别取景框/角标装饰，并隐藏匹配的装饰 View；原按钮与点击区域不动。
+- `prototype/VideoFileVerifier.kt`：最终 MP4 重新用 MediaExtractor 读取视频轨道的帧样本和 PTS。
+- `CameraSessionSupportProbe.kt` 已加入原 APK helper DEX 复制清单；录制 Surface 准备后在启动 Session 前探测 Preview + Encoder 组合。
+- 原 `focusAt(FFFZ)` 增加 Smali hook，原始 AF/AE 区域状态排队更新后触发视频 Session 的单次 AF_START。
+- `CaptureResult.FLASH_STATE` 已在录像回调读取；原闪光状态 0/1/2 对应录像 OFF/OFF/TORCH。
+
+### 版本发布流程
+- 新版构建成功后自动验证 APK、删除旧 tag `v6.2-camera-experiment-2026-12-20` 和 `v6.2-video-profiles-60fps-test`，再创建新的预发行版。
+- `.github/workflows/publish-camera-replacement.yml` 已同时放在 feature branch 与默认分支 main；workflow_run 要在默认分支存在才能被 GitHub 调度。
+
+### LUT
+- 已新增 `docs/LUT_CURATED_CATALOG.md`，整理星空、银河、极光、霓虹夜景、暖色路灯、自然风景、人像和科幻氛围 LUT。全部按 `.cube` 导入；ZIP 需先解压。
+- 用户应从原版 LUT 面板的 `+添加 LUT` 导入；本轮没有把第三方受版权限制的 LUT 原文件捆绑进 APK。
+
+### 需要继续验收 / 可能需调整
+- 无框 View 匹配依赖运行时 View 类名、资源名和 tag；若原版取景线是直接由 CameraLayout Canvas 绘制而非独立 View，仍需对 CameraLayout 绘制路径加专门开关。
+- 面板玻璃采样使用 TextureView 实时图像并映射到面板与预览的屏幕重叠区域；预览区域以外使用自适应中性底色。
+- 需在后续构建日志中确认 Kotlin/D8/Smali/APK 全链路通过，并根据渲染截图调整玻璃透明度、采样频率和文本对比度。
