@@ -1,0 +1,65 @@
+name: Publish Replaced Hassle Kam Camera Release
+
+on:
+  workflow_run:
+    workflows:
+      - Build Original Hassle Kam 6.2 With Video
+    types:
+      - completed
+    branches:
+      - feature/hk62-video-profiles-60fps
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish-and-replace:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the exact successful build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: HassleKam-6.2-Video-Test
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          path: release-files
+
+      - name: Verify the new APK before touching old releases
+        id: verify
+        run: |
+          set -euo pipefail
+          APK="release-files/HassleKam-6.2-Video-Test.apk"
+          NOTES="release-files/测试包说明.md"
+          test -s "$APK"
+          test -s "$NOTES"
+          unzip -t "$APK" | tail -2
+          sha256sum "$APK" | tee release-files/APK-SHA256.txt
+          echo "apk=$APK" >> "$GITHUB_OUTPUT"
+          echo "notes=$NOTES" >> "$GITHUB_OUTPUT"
+
+      - name: Replace the two obsolete pre-releases with the verified build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          OLD_TAGS=(
+            "v6.2-camera-experiment-2026-12-20"
+            "v6.2-video-profiles-60fps-test"
+          )
+          for TAG in "${OLD_TAGS[@]}"; do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            fi
+          done
+
+          TAG="v6.2-camera-glass-video-${{ github.event.workflow_run.id }}"
+          gh release create "$TAG" \
+            "release-files/HassleKam-6.2-Video-Test.apk" \
+            "release-files/APK-SHA256.txt" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Hassle Kam 6.2 · 录像与毛玻璃改进版" \
+            --notes-file "release-files/测试包说明.md" \
+            --prerelease
