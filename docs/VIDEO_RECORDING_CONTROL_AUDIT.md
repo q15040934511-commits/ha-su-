@@ -1,4 +1,4 @@
-# 录像控制链审计：功能联动矩阵、根因与修复设计
+> **状态说明（2026-12-21）：** 本文最初的“当前问题”章节记录的是修复前基线；新增代码后的真实状态、功能矩阵和仍未完成的部分，见本文末尾“最新实现状态（2026-12-21）”以及 [完整完成度审计](COMPLETION_GAP_AUDIT.md)。旧的“未联动”结论不得直接套用于当前分支。\n\n# 录像控制链审计：功能联动矩阵、根因与修复设计
 
 > 审计对象：原版 Hassle Kam 6.2 中文版 + 当前分支新增的视频录制补丁。  
 > 源码证据：原版 `CameraController.smali`、`MainActivity.smali`、`CameraLayout.smali`；新增 Kotlin 源码见本文件的路径表。  
@@ -281,3 +281,29 @@
 - 最新已构建 APK Artifact：17373119579；SHA-256 329a6986106909108ba466b6e5541df04e9f54461caed911d8a9972bad652c45。
 - run 50646250156 与 50646250058 是 12ca97ea 后的验证任务，最终状态待读取。
 - 当前没有用户设备的录像控制、Torch、真实 60fps、EIS/OIS 或音画同步验证。
+
+## 最新实现状态（2026-12-21）
+
+这部分优先于本文早期的修复前矩阵：
+
+| 功能 | 当前代码实现 | 尚未完成 |
+|---|---|---|
+| Zoom | 通过原 `updatePreview()` hook 触发；录像 request 调用原 `applyZoom()` | 真机操作验收 |
+| EV / 手动 AE | 录像 request 调用原 `applyCommon()` | 自动/手动 AE 切换及长曝光对帧率影响测试 |
+| 手动焦距 MF | 原 `applyCommon()` 状态映射 | 真机验收 |
+| 自动 AF | 非手动时偏好 CONTINUOUS_VIDEO | 真机验收 |
+| Tap focus | AF/AE regions 可以进入录像 request | 原 `focusAt()` 单次 AF_TRIGGER_START 仍未迁移；原 AUTO AF 状态也可能被 CONTINUOUS_VIDEO 覆盖 |
+| WB | 原 `applyCommon()` 写入录像 request | 真机验收 |
+| Flash | OFF / PHOTO AUTO→OFF / Torch→FLASH_MODE_TORCH 映射 | 没有 CaptureResult 闪光灯状态回读和录像专用图标/状态提示；真机验收 |
+| EIS | request/session 参数设置，CaptureResult 读回模式 | 视觉防抖效果和帧率组合未实测 |
+| OIS | 无独立实现 | 未实现 |
+| 1080p60 | 仅接受 normal AE range [60,60]；检查预览与编码流各自最短帧时长 | 未接入 CameraDevice.isSessionConfigurationSupported；未真机实测 |
+| 4K30 | 优先 [30,30]，否则允许 upper=30 的范围 | 例如 [15,30] 并不保证固定 30fps；未真机实测 |
+| MP4 FPS | 在 muxer 写入视频样本后统计样本数和 PTS | 尚未使用 MediaExtractor 重新读取最终 MP4 验证 |
+| 预览 buffer | 录像前设置为 Profile previewSize | 没有显式保存并恢复照片预览原始 buffer size |
+
+当前 feature profile 中 1080p60 / 4K30 都使用普通 Session（highSpeed=false）；high-speed 专用分支不是当前普通录像档位的兜底。
+
+另外，仓库虽然已有 `CameraSessionSupportProbe.kt`，但当前原版 APK patch 工作流没有把它复制进 helper DEX，也没有在 Preview + Encoder 的真实 Surface 组合上调用它。
+
+最终完整矩阵和需补测试见 [docs/COMPLETION_GAP_AUDIT.md](COMPLETION_GAP_AUDIT.md)。
