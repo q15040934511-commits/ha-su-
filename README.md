@@ -75,3 +75,11 @@
 - Actions Artifact ID 17374312028; SHA-256 fee5321ed8d352a5cf19e07a9c47bd46c8e74aead9f37d89b0a37d739270a7dc.
 - The latest build notes distinguish fixed 1080p60 from bounded 4K30 ranges.
 - User-device testing has not yet been performed. Use docs/SESSION_HANDOFF.md for the exact next steps.
+
+## 本轮完整交接与审计
+
+- [完整完成度与缺口审计](docs/COMPLETION_GAP_AUDIT.md)
+- [录像控制链审计与最新状态矩阵](docs/VIDEO_RECORDING_CONTROL_AUDIT.md)
+- [毛玻璃主题规范与库兼容性更新](docs/THEME_AND_GLASS_DESIGN_SPEC.md)
+- [新对话接手说明](docs/SESSION_HANDOFF.md)
+
