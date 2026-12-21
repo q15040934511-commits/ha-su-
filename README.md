@@ -89,3 +89,7 @@
 
 - [星空、夜景、自然风光 LUT 下载清单](docs/LUT_CURATED_CATALOG.md)
 - 原相机 LUT 面板仍使用原生的 `+添加 LUT` 导入流程；下载后选择单个 `.cube` 文件即可。
+
+## 本地构建与验证
+
+- [本地 Linux 环境、Kotlin 检查和 APK 构建条件](docs/LOCAL_BUILD_STATUS.md)
