@@ -277,3 +277,14 @@ Haze 是 Compose Multiplatform/Jetpack Compose 的 Blur/Glass 框架，采用显
 - 不能移动原始按钮、图标或触控区域。
 - 不改变 LUT、编辑面板、取景曝光尺和快门的原有布局关系。
 - 所有设置面板强调色改用主题中性调色，不再以橙色作为本次新增控件主强调色。
+
+
+## 17. 本地复核后的主题接入修正（2026-12-21）
+
+- `collectThemePanelRoots()` 已从只接受 `ViewGroup` 改为收集 `View`，避免原版的 `DrawerView`（若不是 ViewGroup 子类）漏掉背景层。
+- 反射查找会同时遍历 MainActivity 和其 `ui` / CameraLayout 对象；已从原版 CameraLayout Smali 确认存在字段 `palette: PalettePanel`、`drawer: DrawerView`、`frame: FrameOverlayView`。
+- 主题会设置 CameraLayout 的整体底色；PalettePanel、DrawerView 和 Settings 根控件都可以绑定磨砂背景。
+- 通过 `FrameOverlayView` 类名识别原白色取景边框装饰并隐藏，而不改变快门、缩放、EV、LUT 等控件的位置。
+- 背景采样维持 320px 级别低分辨率；像素 blur 已改由独立单线程 Executor 执行，主线程只负责 TextureView 快照和应用结果；AtomicBoolean 限制队列最多积压一帧，generation token 防止暂停/重启后的旧结果覆盖新帧。
+- 原设置中的两块黑色硬编码录像卡片已去除；主题强调色均为中性灰/暖灰，不再使用旧橙色色值。
+
