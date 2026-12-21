@@ -172,3 +172,16 @@ Purpose: validation workflow and accurate build notes.
 - 无框 View 匹配依赖运行时 View 类名、资源名和 tag；若原版取景线是直接由 CameraLayout Canvas 绘制而非独立 View，仍需对 CameraLayout 绘制路径加专门开关。
 - 面板玻璃采样使用 TextureView 实时图像并映射到面板与预览的屏幕重叠区域；预览区域以外使用自适应中性底色。
 - 需在后续构建日志中确认 Kotlin/D8/Smali/APK 全链路通过，并根据渲染截图调整玻璃透明度、采样频率和文本对比度。
+
+
+## 15. 用户要求本地优先构建（2026-12-21）
+
+- 用户明确要求：能不用 GitHub Actions 就不用，优先在助手侧本地 Linux 运行源码编译、单元测试、APK 打包。
+- 本地环境实查：JDK 21、Kotlin 1.9.0 可用；Gradle、Android SDK、android.jar、Android build-tools、Apktool 均缺失；容器访问 GitHub 的 DNS 解析失败。
+- 本地已经完成 11 项纯 Kotlin 策略断言，主题与录像纯策略全部通过。
+- 毛玻璃核心 Drawable/Sampler 使用最小 Android API stub 的 Kotlin 语法/类型形状检查通过。
+- 原版 CameraController.smali 的 focusAt(FFFZ)V 签名、Handler post 顺序与 hook 插入静态检查通过。
+- 上述并非 Android SDK 完整编译或 APK 打包。必须先取得本地 Android SDK/Gradle/Apktool 才能完成完整离线构建。
+- 自动替换旧发行版的 workflow 已从 main 与 feature branch 删除。后续代码提交使用 [skip ci]，避免默认触发 Actions。
+- 详细记录：`docs/LOCAL_BUILD_STATUS.md`。
+
