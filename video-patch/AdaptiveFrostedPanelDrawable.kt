@@ -80,6 +80,11 @@ class FrostedBackdropSampler {
     }
 
     fun attach(view: View, theme: CameraThemePolicy, radiusPx: Float): Drawable {
+        val existing = attached[view]
+        if (existing != null && existing.themeKey == theme.key && existing.cornerRadiusPx == radiusPx) {
+            existing.invalidateSelf()
+            return existing
+        }
         val drawable = AdaptiveFrostedPanelDrawable(
             target = view,
             textureProvider = { textureRef?.get() },
@@ -152,6 +157,7 @@ private class AdaptiveFrostedPanelDrawable(
     val cornerRadiusPx: Float
 ) : Drawable() {
     private val targetRef = WeakReference(target)
+    val themeKey: String get() = theme.key
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -166,6 +172,11 @@ private class AdaptiveFrostedPanelDrawable(
         val bounds = bounds
         if (bounds.isEmpty) return
         val rect = RectF(bounds)
+        val clipPath = android.graphics.Path().apply {
+            addRoundRect(rect, cornerRadiusPx, cornerRadiusPx, android.graphics.Path.Direction.CW)
+        }
+        val clipSave = canvas.save()
+        canvas.clipPath(clipPath)
         val base = if (theme.dark) 0xFF101215.toInt() else 0xFFE8EBEE.toInt()
         fillPaint.color = base
         canvas.drawRoundRect(rect, cornerRadiusPx, cornerRadiusPx, fillPaint)
@@ -231,6 +242,7 @@ private class AdaptiveFrostedPanelDrawable(
                 cornerRadiusPx, cornerRadiusPx, edgePaint
             )
         }
+        canvas.restoreToCount(clipSave)
     }
 
     fun setFrame(@Suppress("UNUSED_PARAMETER") bitmap: Bitmap?) = invalidateSelf()
