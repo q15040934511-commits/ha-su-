@@ -1102,8 +1102,13 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         }
         val settings = readField(activity, "settings") as? ViewGroup
         val decor = activity.window?.decorView
-        if (theme.borderless && decor != null) suppressViewfinderDecorations(decor)
-        else restoreViewfinderDecorations()
+        if (theme.borderless) {
+            if (decor != null) suppressViewfinderDecorations(decor)
+            setOriginalFrameOverlayHidden(activity, true)
+        } else {
+            restoreViewfinderDecorations()
+            setOriginalFrameOverlayHidden(activity, false)
+        }
 
         if (settings != null) {
             listOf(MODE_TAG, PROFILE_TAG, MOMENT_TAG, THEME_TAG).forEach { tag ->
@@ -1203,6 +1208,29 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             if (view.visibility == View.INVISIBLE) view.visibility = visibility
         }
         originalFrameVisibility.clear()
+    }
+
+    /**
+     * Hassle Kam 6.2 exposes CameraLayout.getFrame(): FrameOverlayView.
+     * Hide only that overlay; do not call setChromeHidden(), which also fades
+     * the EV scale, zoom ladder and focus box.
+     */
+    private fun setOriginalFrameOverlayHidden(activity: Activity, hidden: Boolean) {
+        val layout = readField(activity, "ui") ?: return
+        val frame = invokeNoArg(layout, "getFrame") as? View ?: return
+        try {
+            val method = frame.javaClass.getMethod("setLinesHidden", Boolean::class.javaPrimitiveType)
+            method.invoke(frame, hidden)
+        } catch (_: Throwable) {
+            // Visibility below remains a reliable fallback for the dedicated frame overlay.
+        }
+        if (hidden) {
+            if (!originalFrameVisibility.containsKey(frame)) originalFrameVisibility[frame] = frame.visibility
+            frame.visibility = View.INVISIBLE
+        } else {
+            val original = originalFrameVisibility.remove(frame)
+            frame.visibility = original ?: View.VISIBLE
+        }
     }
 
     /** Draw the recording stop state on the original shutter, not as a floating banner. */
