@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -45,6 +46,7 @@ import com.xpanmode.app.prototype.VideoRecordingController
 import com.xpanmode.app.prototype.VideoEncoderCapabilities
 import com.xpanmode.app.prototype.CameraFpsPolicy
 import com.xpanmode.app.prototype.VideoControlPolicy
+import com.xpanmode.app.prototype.CameraThemePolicy
 import java.io.File
 import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
@@ -69,9 +71,11 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         private const val KEY_VIDEO_PROFILE = "video_profile"
         private const val KEY_VIDEO_EIS = "video_eis"
         private const val KEY_INSTANT_CAPTURE = "instant_capture"
+        private const val KEY_CAMERA_THEME = "camera_theme"
         private const val MODE_TAG = "hk62.video.mode.card"
         private const val PROFILE_TAG = "hk62.video.profile.card"
         private const val MOMENT_TAG = "hk62.photo.moment.card"
+        private const val THEME_TAG = "hk62.camera.theme.card"
         private const val ORANGE = 0xFFFF8A3D.toInt()
 
         @Volatile private var instance: VideoPatchApplication? = null
@@ -80,6 +84,12 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         @JvmStatic
         fun onOriginalCameraControlsChanged(cameraController: Any) {
             instance?.onOriginalCameraControlsChangedInternal(cameraController)
+        }
+
+        /** Called after the original focusAt() has queued its AF/AE region update. */
+        @JvmStatic
+        fun onOriginalTapFocusRequested(cameraController: Any) {
+            instance?.onOriginalTapFocusRequestedInternal(cameraController)
         }
 
         /** Called after Hassle Kam applies its original negative filter to the frozen preview. */
@@ -119,6 +129,11 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
     private var originalShutterForeground: Drawable? = null
     private var originalShutterAlpha = 1f
     private val pendingInstantFrames = WeakHashMap<Activity, Bitmap>()
+    private val glassSampler = FrostedBackdropSampler()
+    private val originalPreviewBufferSizes = WeakHashMap<TextureView, Size>()
+    private val originalFrameVisibility = WeakHashMap<View, Int>()
+    private var appliedThemeKey: String? = null
+    @Volatile private var lastTorchState: Int? = null
     @Volatile private var lastMeasuredFps = 0.0
     @Volatile private var lastEisState: Boolean? = null
 
@@ -140,6 +155,8 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             watchRunnable = null
             currentActivity = null
         }
+        glassSampler.stop()
+        appliedThemeKey = null
         // MainActivity closes its Camera2 device in onPause(). Cancel the patch
         // session too, so codec/audio resources are not left running in background.
         val controller = activeController
@@ -165,6 +182,11 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         activeController?.updateOriginalControls()
     }
 
+    private fun onOriginalTapFocusRequestedInternal(cameraController: Any) {
+        if (activeOriginalCameraController !== cameraController) return
+        activeController?.triggerOriginalTapFocus()
+    }
+
     private fun isTargetActivity(activity: Activity): Boolean =
         activity.javaClass.name == "com.xpanmode.app.MainActivity"
 
@@ -177,6 +199,11 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                 injectModeSelector(activity)
                 injectVideoProfileSelector(activity)
                 injectMomentCaptureCard(activity)
+                injectThemeSelector(activity)
+                val texture = readField(activity, "ui")?.let { invokeNoArg(it, "getTexture") } as? TextureView
+                glassSampler.updateTexture(texture)
+                glassSampler.start(texture)
+                applyCameraTheme(activity)
                 enforcePreview60(activity)
                 main.postDelayed(this, 320L)
             }
@@ -310,7 +337,6 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(activity, 15), dp(activity, 13), dp(activity, 15), dp(activity, 13))
-            background = rounded(0xFF18181B.toInt(), dp(activity, 16), 0x24FFFFFF)
         }
         val title = TextView(activity).apply {
             text = "显影瞬间捕获"
@@ -473,12 +499,16 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         selectedIndex: Int,
         onSelected: (Int) -> Unit
     ): View {
+        val theme = selectedTheme(activity)
         val track = FrameLayout(activity).apply {
-            background = rounded(0xFF29292E.toInt(), dp(activity, 11), 0x30FFFFFF)
+            background = rounded(
+                if (theme.dark) 0xA8202327.toInt() else 0xA8FFFFFF.toInt(),
+                dp(activity, 11), theme.edgeColor
+            )
             clipToOutline = true
         }
         val indicator = View(activity).apply {
-            background = rounded(ORANGE, dp(activity, 9))
+            background = rounded(theme.accent, dp(activity, 9))
         }
         track.addView(indicator, FrameLayout.LayoutParams(1, dp(activity, 42), Gravity.TOP or Gravity.LEFT))
 
@@ -537,20 +567,30 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
             indicator.animate()
                 .translationX(target)
                 .scaleX(1f)
-                .setDuration(270L)
-                .setInterpolator(PathInterpolator(0.20f, 0.72f, 0.24f, 1f))
+                .setDuration(340L)
+                .setInterpolator(ElasticSettleInterpolator())
                 .start()
         } else {
             indicator.translationX = target
             indicator.scaleX = 1f
         }
         buttons.forEachIndexed { i, button ->
-            button.setTextColor(if (i == index) Color.WHITE else 0xFFC4C4CA.toInt())
+            val theme = selectedTheme(activity)
+            button.setTextColor(if (i == index) theme.primaryText else theme.secondaryText)
             button.typeface = if (i == index) {
                 android.graphics.Typeface.DEFAULT_BOLD
             } else {
                 android.graphics.Typeface.DEFAULT
             }
+        }
+    }
+
+    private class ElasticSettleInterpolator : android.view.animation.Interpolator {
+        override fun getInterpolation(input: Float): Float {
+            val t = input.coerceIn(0f, 1f)
+            val end = 1f - kotlin.math.exp(-7.5f) * kotlin.math.cos(10f)
+            val value = 1f - kotlin.math.exp(-7.5f * t) * kotlin.math.cos(10f * t)
+            return value / end
         }
     }
 
@@ -770,6 +810,8 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                     return@postDelayed
                 }
                 try {
+                    val originalSize = readField(camera, "previewSize") as? Size
+                    if (originalSize != null) originalPreviewBufferSizes[texture] = originalSize
                     surfaceTexture.setDefaultBufferSize(
                         profile.previewSize.width,
                         profile.previewSize.height
@@ -823,6 +865,11 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                         lastEisState = enabled
                     }
 
+                    override fun onFlashState(state: Int?) {
+                        lastTorchState = state
+                        Log.i("HK62Camera", "Video flash capture state=" + state)
+                    }
+
                     override fun onFrameFailure(reason: Int) {
                         Toast.makeText(activity, "录像帧暂时不稳定。", Toast.LENGTH_SHORT).show()
                     }
@@ -843,7 +890,11 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                                     val encoded = controller.lastEncodedVideoStats
                                     val encodedFpsText = encoded?.effectiveFps
                                         ?.let { String.format(Locale.US, "%.1f", it) } ?: "未知"
-                                    val encodedFramesText = encoded?.sampleCount?.toString() ?: "0"
+                                                    val encodedFramesText = encoded?.sampleCount?.toString() ?: "0"
+                                    val fileStats = controller.lastFileVideoStats
+                                    val fileFpsText = fileStats?.averageFps
+                                        ?.let { String.format(Locale.US, "%.1f", it) } ?: "未解析"
+                                    val fileFramesText = fileStats?.frameSamples?.toString() ?: "未知"
                                     val eisText = when {
                                         profile.highSpeed && eisRequested -> "高帧率路径未启用 EIS"
                                         lastEisState == true -> "EIS 已确认开启"
@@ -853,7 +904,7 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                                     }
                                     Toast.makeText(
                                         activity,
-                                        "录像已保存；Camera2约${fpsText}fps；MP4约${encodedFpsText}fps（${encodedFramesText}帧）；${eisText}。",
+                                        "录像已保存；Camera2约${fpsText}fps；编码器约${encodedFpsText}fps（${encodedFramesText}帧）；MP4文件解析约${fileFpsText}fps（${fileFramesText}帧）；${eisText}。",
                                         Toast.LENGTH_LONG
                                     ).show()
                                 }
@@ -906,6 +957,11 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
         if (activity.isFinishing || currentActivity?.get() !== activity) return
         main.postDelayed({
             try {
+                val texture = readField(activity, "ui")?.let { invokeNoArg(it, "getTexture") } as? TextureView
+                val originalSize = if (texture != null) originalPreviewBufferSizes.remove(texture) else null
+                if (texture?.surfaceTexture != null && originalSize != null) {
+                    texture.surfaceTexture?.setDefaultBufferSize(originalSize.width, originalSize.height)
+                }
                 val method = activity.javaClass.getDeclaredMethod("maybeOpen")
                 method.isAccessible = true
                 method.invoke(activity)
@@ -913,6 +969,217 @@ class VideoPatchApplication : Application(), Application.ActivityLifecycleCallba
                 Toast.makeText(activity, "录像已结束，但原拍照预览恢复失败：${t.message}", Toast.LENGTH_LONG).show()
             }
         }, 240L)
+    }
+
+    private fun injectThemeSelector(activity: Activity) {
+        val settings = readField(activity, "settings") as? ViewGroup ?: return
+        if (settings.visibility != View.VISIBLE) return
+        val scroll = findDescendant(settings) { it is ScrollView } as? ScrollView ?: return
+        val column = findContentColumn(scroll) ?: return
+        if (column.findViewWithTag<View>(THEME_TAG) != null) return
+        val card = buildThemeSelectorCard(activity).apply { tag = THEME_TAG }
+        val lp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(activity, 4); bottomMargin = dp(activity, 12) }
+        column.addView(card, lp)
+    }
+
+    private fun selectedTheme(activity: Activity): CameraThemePolicy {
+        val saved = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_CAMERA_THEME, null)
+        val fallback = if ((activity.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        ) CameraThemePolicy.BLACK_COMPLEX.key else CameraThemePolicy.WHITE_COMPLEX.key
+        return CameraThemePolicy.fromKey(saved ?: fallback)
+    }
+
+    private fun buildThemeSelectorCard(activity: Activity): View {
+        val theme = selectedTheme(activity)
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(activity, 15), dp(activity, 13), dp(activity, 15), dp(activity, 13))
+        }
+        val title = TextView(activity).apply {
+            text = "外观主题"
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        val hint = TextView(activity).apply {
+            text = "四种外观共用原按钮位置与图标；选择后立即应用。"
+            textSize = 11.5f
+            setPadding(0, dp(activity, 3), 0, dp(activity, 10))
+        }
+        card.addView(title)
+        card.addView(hint)
+        val themes = listOf(
+            CameraThemePolicy.BLACK_COMPLEX,
+            CameraThemePolicy.WHITE_COMPLEX,
+            CameraThemePolicy.MINIMAL_BLACK,
+            CameraThemePolicy.BORDERLESS
+        )
+        themes.chunked(2).forEach { pair ->
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            pair.forEachIndexed { index, option ->
+                val button = TextView(activity).apply {
+                    tag = "hk62.theme.option." + option.key
+                    text = option.title + "\n" + option.description
+                    textSize = 11.5f
+                    gravity = Gravity.CENTER
+                    setPadding(dp(activity, 7), dp(activity, 12), dp(activity, 7), dp(activity, 12))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                            .edit().putString(KEY_CAMERA_THEME, option.key).apply()
+                        appliedThemeKey = null
+                        applyCameraTheme(activity)
+                        refreshThemeSelector(activity)
+                        animateThemeSelection(this)
+                    }
+                }
+                row.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (index == 0) rightMargin = dp(activity, 5) else leftMargin = dp(activity, 5)
+                    bottomMargin = dp(activity, 7)
+                })
+            }
+            card.addView(row)
+        }
+        glassSampler.attach(card, theme, dp(activity, 15).toFloat())
+        styleThemeCard(card, theme)
+        return card
+    }
+
+    private fun refreshThemeSelector(activity: Activity) {
+        val settings = readField(activity, "settings") as? ViewGroup ?: return
+        val card = settings.findViewWithTag<View>(THEME_TAG) ?: return
+        val theme = selectedTheme(activity)
+        styleThemeCard(card, theme)
+        listOf(
+            CameraThemePolicy.BLACK_COMPLEX,
+            CameraThemePolicy.WHITE_COMPLEX,
+            CameraThemePolicy.MINIMAL_BLACK,
+            CameraThemePolicy.BORDERLESS
+        ).forEach { option ->
+            val button = card.findViewWithTag<TextView>("hk62.theme.option." + option.key) ?: return@forEach
+            val selected = option == theme
+            button.background = rounded(
+                if (selected) theme.accent else if (theme.dark) 0x552A2D31 else 0x66FFFFFF,
+                dp(activity, 11),
+                if (selected) theme.edgeColor else 0x30000000
+            )
+            button.setTextColor(if (selected) theme.primaryText else theme.secondaryText)
+            button.typeface = if (selected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+        }
+    }
+
+    private fun styleThemeCard(card: View, theme: CameraThemePolicy) {
+        glassSampler.attach(card, theme, dp(card.context, 15).toFloat())
+        stylePanelText(card, theme)
+    }
+
+    private fun animateThemeSelection(view: View) {
+        view.animate().cancel()
+        view.scaleX = 0.985f
+        view.scaleY = 0.985f
+        view.animate().scaleX(1f).scaleY(1f).setDuration(280L)
+            .setInterpolator(ElasticSettleInterpolator()).start()
+    }
+
+    private fun applyCameraTheme(activity: Activity) {
+        val theme = selectedTheme(activity)
+        val changed = appliedThemeKey != theme.key
+        if (changed) appliedThemeKey = theme.key
+        val roots = collectThemePanelRoots(activity)
+        roots.forEach { panel ->
+            if (changed) glassSampler.attach(panel, theme, dp(activity, 18).toFloat())
+            stylePanelText(panel, theme)
+        }
+        val settings = readField(activity, "settings") as? ViewGroup
+        val decor = activity.window?.decorView
+        if (theme.borderless && decor != null) suppressViewfinderDecorations(decor)
+        else restoreViewfinderDecorations()
+
+        if (settings != null) {
+            listOf(MODE_TAG, PROFILE_TAG, MOMENT_TAG, THEME_TAG).forEach { tag ->
+                val card = settings.findViewWithTag<View>(tag) ?: return@forEach
+                if (changed || card.background == null) glassSampler.attach(card, theme, dp(activity, 15).toFloat())
+                stylePanelText(card, theme)
+            }
+        }
+        refreshThemeSelector(activity)
+    }
+
+    private fun collectThemePanelRoots(activity: Activity): Set<ViewGroup> {
+        val result = LinkedHashSet<ViewGroup>()
+        val accepted = listOf("settings", "palette", "editpanel", "drawer", "editorpanel")
+        var type: Class<*>? = activity.javaClass
+        while (type != null) {
+            type.declaredFields.forEach { field ->
+                if (accepted.any { field.name.lowercase(Locale.ROOT).contains(it) }) {
+                    try {
+                        field.isAccessible = true
+                        (field.get(activity) as? ViewGroup)?.let { result.add(it) }
+                    } catch (_: Throwable) {}
+                }
+            }
+            type = type.superclass
+        }
+        val decor = activity.window?.decorView
+        if (decor != null) {
+            findAllDescendants(decor) { view ->
+                val name = view.javaClass.simpleName.lowercase(Locale.ROOT)
+                name.contains("palettepanel") || name.contains("editpanel") ||
+                    name.contains("drawerpanel") || name.contains("editorpanel")
+            }.filterIsInstance<ViewGroup>().forEach { result.add(it) }
+        }
+        return result
+    }
+
+    private fun findAllDescendants(root: View, predicate: (View) -> Boolean): List<View> {
+        val found = ArrayList<View>()
+        fun walk(view: View) {
+            if (predicate(view)) found += view
+            if (view is ViewGroup) for (index in 0 until view.childCount) walk(view.getChildAt(index))
+        }
+        walk(root)
+        return found
+    }
+
+    private fun stylePanelText(root: View, theme: CameraThemePolicy) {
+        if (root is TextView) {
+            val isHint = root.textSize <= 12.5f
+            root.setTextColor(if (isHint) theme.secondaryText else theme.primaryText)
+        }
+        if (root is ViewGroup) {
+            for (index in 0 until root.childCount) stylePanelText(root.getChildAt(index), theme)
+        }
+    }
+
+    private fun suppressViewfinderDecorations(root: View) {
+        val decorations = findAllDescendants(root) { view ->
+            val name = view.javaClass.name.lowercase(Locale.ROOT)
+            val tag = view.tag?.toString()?.lowercase(Locale.ROOT).orEmpty()
+            val description = view.contentDescription?.toString()?.lowercase(Locale.ROOT).orEmpty()
+            !name.startsWith("android.") && (
+                name.contains("frameoverlay") || name.contains("viewfinderframe") ||
+                    name.contains("focusframe") || name.contains("cornerbracket") ||
+                    name.contains("cameraoutline") || tag.contains("frame-overlay") ||
+                    tag.contains("viewfinder-border") || description.contains("viewfinder frame")
+            )
+        }
+        decorations.forEach { view ->
+            if (!originalFrameVisibility.containsKey(view)) originalFrameVisibility[view] = view.visibility
+            view.visibility = View.INVISIBLE
+        }
+    }
+
+    private fun restoreViewfinderDecorations() {
+        originalFrameVisibility.forEach { (view, visibility) ->
+            if (view.visibility == View.INVISIBLE) view.visibility = visibility
+        }
+        originalFrameVisibility.clear()
     }
 
     /** Draw the recording stop state on the original shutter, not as a floating banner. */
